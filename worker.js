@@ -1,32 +1,35 @@
 /**
  * ============================================================================
- * SERVIDOR SEGURO — CLOUDFLARE WORKER (FIREBASE + INFINITEPAY)
+ * SERVIDOR SEGURO — CLOUDFLARE WORKER (FIREBASE + INFINITEPAY + ESTOQUE + CRON)
  * Projeto Firebase: pria-do-borracha
  * ============================================================================
  *
- * COMO FUNCIONA A BLINDAGEM CONTRA F12 E DETECÇÃO AUTOMÁTICA DE PAGAMENTO:
- * 1. O App / navegador NUNCA envia preços — envia apenas os IDs dos produtos,
- *    quantidades e nomes dos adicionais escolhidos.
- * 2. Este Worker consulta os documentos reais direto no seu Firestore.
- * 3. O Worker recalcula preço, promoção, adicionais e frete em centavos no
- *    servidor, ignorando qualquer manipulação feita no cliente.
- * 4. O Worker gera o link oficial na API do Checkout Integrado da InfinitePay
- *    (com single_payment e validade sincronizada com o tempo limite da loja) usando sua API Key secreta.
- * 5. No retorno ou webhook, o Worker SEMPRE confirma na InfinitePay via
- *    POST /payment_check antes de marcar o pedido como pago e liberar para o bar.
+ * BLINDAGEM COMPLETA NO SERVIDOR:
+ * 1. O App / navegador NUNCA define preços, status de pagamento ou cria pedidos
+ *    direto no Firestore — envia apenas IDs dos produtos, quantidades e adicionais.
+ * 2. Este Worker consulta os documentos reais direto no Firestore (via Service Account),
+ *    recalcula preço, promoção, adicionais e frete em centavos e cria o documento
+ *    completo do pedido no servidor.
+ * 3. No webhook ou retorno do cliente, o Worker SEMPRE confirma na InfinitePay via
+ *    POST /payment_check, usa trava de concorrência (updateTime) para evitar
+ *    duplicidade e dá BAIXA AUTOMÁTICA NO ESTOQUE de cada produto comprado.
+ * 4. Um Cron Trigger automático (scheduled) roda a cada 5 minutos na nuvem para
+ *    cancelar pedidos em "aguardando_pagamento" expirados, mesmo com o App e o
+ *    Painel fechados.
  *
  * VARIÁVEIS DE AMBIENTE (Settings > Variables and Secrets no Cloudflare):
- * - INFINITEPAY_API_KEY  (Secret) : Sua chave inchk_... gerada na InfinitePay
- * - INFINITEPAY_HANDLE   (Text)   : Sua InfiniteTag sem o "$" (ex: praiadoborracha)
- * - FIREBASE_PROJECT_ID  (Text)   : pria-do-borracha
- * - ALLOWED_ORIGIN       (Text)   : *
- * - SITE_URL             (Text, opcional) : URL do site web (se usar cardápio web)
- * - FIREBASE_SERVICE_ACCOUNT_JSON (Secret, opcional):
- *     JSON da conta de serviço do Firebase (caso feche as regras do Firestore).
+ * - INFINITEPAY_API_KEY           (Secret) : Sua chave inchk_... da InfinitePay
+ * - INFINITEPAY_HANDLE            (Text)   : Sua InfiniteTag sem o "$"
+ * - FIREBASE_PROJECT_ID           (Text)   : pria-do-borracha
+ * - ALLOWED_ORIGIN                (Text)   : *
+ * - FIREBASE_SERVICE_ACCOUNT_JSON (Secret) : JSON da conta de serviço do Firebase
+ *                                            (OBRIGATÓRIO ao ativar Firestore Rules)
+ * - SITE_URL                      (Text, opcional) : URL do site web
  * ============================================================================
  */
 
 const INFINITEPAY_API_BASE = 'https://api.checkout.infinitepay.io';
+const DEFAULT_PAYMENT_TIMEOUT_MINUTES = 15;
 
 export default {
   async fetch(request, env) {
@@ -40,9 +43,18 @@ export default {
     const url = new URL(request.url);
 
     try {
-      // 1. Healthcheck rápido para testar se o Worker está no ar
+      // 1. Healthcheck rápido para testar se o Worker e a Service Account estão ativos
       if (url.pathname === '/api/health' && request.method === 'GET') {
-        return jsonResponse({ ok: true, service: 'checkout-blindado-infinitepay' }, 200, corsHeaders);
+        return jsonResponse(
+          {
+            ok: true,
+            service: 'checkout-blindado-infinitepay',
+            hasServiceAccount: Boolean(env.FIREBASE_SERVICE_ACCOUNT_JSON),
+            cronEnabled: true
+          },
+          200,
+          corsHeaders
+        );
       }
 
       // 2. Criar checkout seguro na InfinitePay (preços 100% lidos do Firestore)
@@ -60,12 +72,17 @@ export default {
         return await handlePaymentCheck(request, env, corsHeaders);
       }
 
-      // 5. Retorno automático da InfinitePay para o App Android (confirma no servidor e volta ao app)
+      // 5. Cancelamento seguro de pedido expirado (chamado pelo App quando o cronômetro zera)
+      if (url.pathname === '/api/cancel-expired' && request.method === 'POST') {
+        return await handleCancelExpiredRequest(request, env, corsHeaders);
+      }
+
+      // 6. Retorno automático da InfinitePay para o App Android (confirma no servidor e volta ao app)
       if (url.pathname === '/api/android-return' && request.method === 'GET') {
         return await handleAndroidReturn(request, env);
       }
 
-      // 6. Link clicável para o WhatsApp que abre direto o App do Entregador na rota do pedido
+      // 7. Link clicável para o WhatsApp que abre direto o App do Entregador na rota do pedido
       if (url.pathname.startsWith('/entrega/') && request.method === 'GET') {
         const orderId = decodeURIComponent(url.pathname.replace('/entrega/', '')).trim();
         return handleDriverDeepLinkRedirect(orderId);
@@ -80,11 +97,18 @@ export default {
         corsHeaders
       );
     }
+  },
+
+  // ============================================================================
+  // CRON TRIGGER AUTOMÁTICO (RODA NA NUVEM A CADA 5 MINUTOS MESMO COM TUDO FECHADO)
+  // ============================================================================
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(cancelAllExpiredOrders(env));
   }
 };
 
 // ============================================================================
-// ROTA 1: CRIAR CHECKOUT BLINDADO (ANTI-F12)
+// ROTA 1: CRIAR CHECKOUT BLINDADO (ANTI-F12 + CRIAÇÃO 100% NO SERVIDOR)
 // ============================================================================
 async function handleCreateCheckout(request, env, corsHeaders) {
   let body;
@@ -114,7 +138,7 @@ async function handleCreateCheckout(request, env, corsHeaders) {
     return jsonResponse({ error: 'Informe o nome do cliente.' }, 400, corsHeaders);
   }
 
-  // Token administrativo opcional (necessário se suas Firestore Rules bloquearem leitura/escrita)
+  // Token administrativo (Service Account) para acessar o Firestore mesmo com regras travadas
   const accessToken = await getGoogleAccessToken(env);
 
   // Busca configurações reais da loja no Firestore
@@ -136,6 +160,8 @@ async function handleCreateCheckout(request, env, corsHeaders) {
   // Busca e valida CADA produto direto no Firestore (ignora qualquer preço vindo do cliente!)
   const verifiedItems = [];
   const infinitePayItems = [];
+  const productCache = new Map();
+  const requestedQtyByProduct = new Map();
   let subtotalCents = 0;
 
   for (const item of rawItems) {
@@ -150,14 +176,24 @@ async function handleCreateCheckout(request, env, corsHeaders) {
       return jsonResponse({ error: 'Quantidade inválida para um dos produtos.' }, 400, corsHeaders);
     }
 
-    const product = await fetchFirestoreDoc(projectId, `produtos/${productId}`, accessToken);
+    let product = productCache.get(productId);
     if (!product) {
-      return jsonResponse({ error: `Produto não encontrado no cadastro (${productId}).` }, 404, corsHeaders);
+      product = await fetchFirestoreDoc(projectId, `produtos/${productId}`, accessToken);
+      if (!product) {
+        return jsonResponse({ error: `Produto não encontrado no cadastro (${productId}).` }, 404, corsHeaders);
+      }
+      productCache.set(productId, product);
     }
+
     if (product.ativo === false) {
       return jsonResponse({ error: `O produto "${product.nome}" está indisponível no momento.` }, 409, corsHeaders);
     }
-    if (product.controlarEstoque !== false && Number(product.estoque || 0) < qty) {
+
+    // Soma a quantidade total caso o mesmo produto apareça mais de uma vez na sacola
+    const accumulatedQty = (requestedQtyByProduct.get(productId) || 0) + qty;
+    requestedQtyByProduct.set(productId, accumulatedQty);
+
+    if (product.controlarEstoque !== false && Number(product.estoque || 0) < accumulatedQty) {
       return jsonResponse(
         { error: `Estoque insuficiente para "${product.nome}" (disponível: ${product.estoque || 0}).` },
         409,
@@ -255,10 +291,7 @@ async function handleCreateCheckout(request, env, corsHeaders) {
   // Monta payload oficial do Checkout Integrado InfinitePay
   const formattedPhone = formatBrazilPhoneE164(body.customer?.phone);
   const customerEmail = String(body.customer?.email || '').trim();
-  const rawTimeout = Number.parseInt(storeConfig.paymentTimeoutMinutes, 10);
-  const paymentTimeoutMinutes = Number.isInteger(rawTimeout)
-    ? Math.max(1, Math.min(120, rawTimeout))
-    : 15;
+  const paymentTimeoutMinutes = normalizeTimeoutMinutes(storeConfig.paymentTimeoutMinutes);
   const nowMs = Date.now();
   const paymentExpiresAtMs = nowMs + paymentTimeoutMinutes * 60 * 1000;
 
@@ -277,10 +310,9 @@ async function handleCreateCheckout(request, env, corsHeaders) {
   if (!apiKey) {
     infinitePayload.handle = handle;
   } else {
-    // Opções extras de segurança (exigem API Key):
     // - single_payment: impede pagamento duplicado no mesmo link
-    // - require_delivery_address: false -> dispensa formulário de endereço na InfinitePay (já coletado via GPS no app)
-    // - valid_until: expira exatamente no tempo limite configurado em config/loja (padrão 15 min)
+    // - require_delivery_address: false -> dispensa formulário de endereço na InfinitePay
+    // - valid_until: expira exatamente no tempo limite configurado em config/loja
     const expiresAt = new Date(paymentExpiresAtMs).toISOString();
     infinitePayload.options = {
       single_payment: true,
@@ -308,8 +340,8 @@ async function handleCreateCheckout(request, env, corsHeaders) {
     );
   }
 
-  // Salva o pedido como AGUARDANDO PAGAMENTO no Firestore (só vira pedido ativo após cair na conta!)
-  await saveFirestoreDoc(
+  // Salva o pedido COMPLETO no Firestore (o App Cliente não sobrescreve mais este documento!)
+  const savedOk = await saveFirestoreDoc(
     projectId,
     `pedidos/${orderNsu}`,
     {
@@ -324,7 +356,7 @@ async function handleCreateCheckout(request, env, corsHeaders) {
       customerName,
       customerEmail,
       customerPhone: String(body.customer?.phone || '').trim(),
-      deliveryAddress: body.delivery || null,
+      deliveryAddress: sanitizeDeliveryObject(body.delivery, orderMode, deliveryType),
       items: verifiedItems.map(it => ({
         productId: it.productId,
         nome: it.nome,
@@ -343,11 +375,22 @@ async function handleCreateCheckout(request, env, corsHeaders) {
       checkoutUrl: ipData.url,
       paymentTimeoutMinutes,
       paymentExpiresAt: paymentExpiresAtMs,
+      stockDeducted: false,
+      stockReturned: false,
+      statusTimes: { novo: nowMs },
       criadoEm: nowMs,
       atualizadoEm: nowMs
     },
     accessToken
   );
+
+  if (!savedOk) {
+    return jsonResponse(
+      { error: 'Não foi possível registrar o pedido no banco de dados. Verifique a FIREBASE_SERVICE_ACCOUNT_JSON no Cloudflare.' },
+      500,
+      corsHeaders
+    );
+  }
 
   return jsonResponse(
     {
@@ -446,7 +489,105 @@ async function handlePaymentCheck(request, env, corsHeaders) {
 }
 
 // ============================================================================
-// ROTA 4: RETORNO AUTOMÁTICO PARA O APP ANDROID (DEEP LINK + CONFIRMAÇÃO)
+// ROTA 4: CANCELAMENTO SEGURO DE PEDIDOS EXPIRADOS (ON-DEMAND + CRON TRIGGER)
+// ============================================================================
+async function handleCancelExpiredRequest(request, env, corsHeaders) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+
+  const orderNsu = String(body.orderNsu || body.order_nsu || '').trim();
+  if (orderNsu) {
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(orderNsu)) {
+      return jsonResponse({ error: 'Código de pedido inválido.' }, 400, corsHeaders);
+    }
+    const result = await cancelSingleExpiredOrder(env, orderNsu);
+    return jsonResponse({ ok: true, ...result }, 200, corsHeaders);
+  }
+
+  const summary = await cancelAllExpiredOrders(env);
+  return jsonResponse({ ok: true, ...summary }, 200, corsHeaders);
+}
+
+async function cancelSingleExpiredOrder(env, orderNsu) {
+  const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
+  const accessToken = await getGoogleAccessToken(env);
+  const storeConfig = (await fetchFirestoreDoc(projectId, 'config/loja', accessToken)) || {};
+  const defaultTimeoutMin = normalizeTimeoutMinutes(storeConfig.paymentTimeoutMinutes);
+
+  const meta = await fetchFirestoreDocWithMeta(projectId, `pedidos/${orderNsu}`, accessToken);
+  if (!meta) return { cancelled: false, reason: 'not_found' };
+
+  return await tryCancelExpiredOrderDoc(projectId, orderNsu, meta.data, meta.updateTime, defaultTimeoutMin, accessToken);
+}
+
+async function cancelAllExpiredOrders(env) {
+  const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
+  const accessToken = await getGoogleAccessToken(env);
+  const storeConfig = (await fetchFirestoreDoc(projectId, 'config/loja', accessToken)) || {};
+  const defaultTimeoutMin = normalizeTimeoutMinutes(storeConfig.paymentTimeoutMinutes);
+
+  const pendingDocs = await queryPendingPaymentOrders(projectId, accessToken);
+  let checked = 0;
+  let cancelledCount = 0;
+
+  for (const item of pendingDocs) {
+    checked++;
+    const res = await tryCancelExpiredOrderDoc(
+      projectId,
+      item.id,
+      item.data,
+      item.updateTime,
+      defaultTimeoutMin,
+      accessToken
+    );
+    if (res.cancelled) cancelledCount++;
+  }
+
+  if (cancelledCount > 0) {
+    console.log(`[CRON] Cancelados automaticamente ${cancelledCount} de ${checked} pedidos expirados.`);
+  }
+  return { checked, cancelledCount };
+}
+
+async function tryCancelExpiredOrderDoc(projectId, orderId, data, updateTime, defaultTimeoutMin, accessToken) {
+  if (!data) return { cancelled: false, reason: 'empty' };
+  if (data.orderStatus !== 'aguardando_pagamento' || data.paymentStatus === 'pago' || data.status === 'paid') {
+    return { cancelled: false, reason: 'not_waiting_payment' };
+  }
+
+  const timeoutMin = normalizeTimeoutMinutes(data.paymentTimeoutMinutes ?? defaultTimeoutMin);
+  const createdAt = Number(data.criadoEm || 0);
+  const expiresAt = Number(data.paymentExpiresAt || 0) || (createdAt > 0 ? createdAt + timeoutMin * 60 * 1000 : 0);
+  const now = Date.now();
+
+  if (expiresAt <= 0 || now < expiresAt) {
+    return { cancelled: false, reason: 'not_expired_yet', remainingMs: Math.max(0, expiresAt - now) };
+  }
+
+  const patched = await patchFirestoreDocConditional(
+    projectId,
+    `pedidos/${orderId}`,
+    {
+      status: 'cancelled',
+      orderStatus: 'cancelado',
+      paymentStatus: 'expirado',
+      motivoCancelamento: `Cancelado automaticamente por falta de pagamento após ${timeoutMin} min.`,
+      canceladoAutomaticamente: true,
+      atualizadoEm: now
+    },
+    accessToken,
+    updateTime
+  );
+
+  return { cancelled: patched, orderNsu: orderId };
+}
+
+// ============================================================================
+// ROTA 5: RETORNO AUTOMÁTICO PARA O APP ANDROID (DEEP LINK + CONFIRMAÇÃO)
 // ============================================================================
 async function handleAndroidReturn(request, env) {
   const url = new URL(request.url);
@@ -519,7 +660,7 @@ async function handleAndroidReturn(request, env) {
 }
 
 // ============================================================================
-// ROTA 5: LINK CLICÁVEL DO WHATSAPP -> ABRE O APP DO ENTREGADOR NA ROTA
+// ROTA 6: LINK CLICÁVEL DO WHATSAPP -> ABRE O APP DO ENTREGADOR NA ROTA
 // ============================================================================
 function handleDriverDeepLinkRedirect(orderId) {
   const safeOrderId = String(orderId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
@@ -569,7 +710,7 @@ function handleDriverDeepLinkRedirect(orderId) {
 }
 
 // ============================================================================
-// CONSULTA OFICIAL NA INFINITEPAY: POST /payment_check
+// CONSULTA OFICIAL NA INFINITEPAY + BAIXA AUTOMÁTICA DE ESTOQUE (IDEMPOTENTE)
 // ============================================================================
 async function verifyPaymentWithInfinitePay(env, { orderNsu, slug, transactionNsu }) {
   const apiKey = (env.INFINITEPAY_API_KEY || '').trim();
@@ -604,10 +745,16 @@ async function verifyPaymentWithInfinitePay(env, { orderNsu, slug, transactionNs
 
 async function markOrderAsPaid(env, orderNsu, info) {
   const accessToken = await getGoogleAccessToken(env);
-
   const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
-  const existing = await fetchFirestoreDoc(projectId, `pedidos/${orderNsu}`, accessToken);
-  if (existing && existing.status === 'paid' && existing.paymentStatus === 'pago') return;
+
+  const meta = await fetchFirestoreDocWithMeta(projectId, `pedidos/${orderNsu}`, accessToken);
+  const existing = meta?.data || null;
+  const updateTime = meta?.updateTime || null;
+
+  // Já foi pago e já teve o estoque baixado anteriormente -> nada a fazer
+  if (existing && existing.status === 'paid' && existing.paymentStatus === 'pago' && existing.stockDeducted === true) {
+    return;
+  }
 
   // Confere se o valor pago bate com o total calculado pelo servidor
   if (existing && info.paidAmountCents > 0 && existing.totalCents && info.paidAmountCents < existing.totalCents) {
@@ -624,39 +771,159 @@ async function markOrderAsPaid(env, orderNsu, info) {
     (existing.orderStatus === 'cancelado' && existing.canceladoAutomaticamente === true);
   const nextOrderStatus = shouldPromoteToNew ? 'novo' : existing.orderStatus;
 
-  await patchFirestoreDoc(
+  const shouldDeductStock = Boolean(existing && existing.stockDeducted !== true);
+  const now = Date.now();
+
+  const patchPayload = {
+    status: 'paid',
+    paymentStatus: 'pago',
+    orderStatus: nextOrderStatus,
+    ...(existing?.canceladoAutomaticamente === true
+      ? { canceladoAutomaticamente: false, motivoCancelamento: '' }
+      : {}),
+    ...(shouldDeductStock ? { stockDeducted: true, stockDeductedAt: now } : {}),
+    slug: info.slug,
+    transactionNsu: info.transactionNsu,
+    captureMethod: info.captureMethod,
+    paidAmountCents: info.paidAmountCents,
+    receiptUrl: info.receiptUrl,
+    pagoEm: now,
+    atualizadoEm: now
+  };
+
+  // Usa pré-condição de updateTime para impedir que Webhook + Redirect simultâneos
+  // deem baixa dupla no estoque ao mesmo tempo!
+  const updated = await patchFirestoreDocConditional(
     projectId,
     `pedidos/${orderNsu}`,
-    {
-      status: 'paid',
-      paymentStatus: 'pago',
-      orderStatus: nextOrderStatus,
-      ...(existing?.canceladoAutomaticamente === true
-        ? { canceladoAutomaticamente: false, motivoCancelamento: '' }
-        : {}),
-      slug: info.slug,
-      transactionNsu: info.transactionNsu,
-      captureMethod: info.captureMethod,
-      paidAmountCents: info.paidAmountCents,
-      receiptUrl: info.receiptUrl,
-      pagoEm: Date.now(),
-      atualizadoEm: Date.now()
-    },
-    accessToken
+    patchPayload,
+    accessToken,
+    updateTime
   );
+
+  // Somente a requisição vencedora (updated === true) executa a baixa de estoque
+  if (updated && shouldDeductStock) {
+    await deductStockForOrder(projectId, existing, accessToken);
+  }
+}
+
+async function deductStockForOrder(projectId, orderData, accessToken) {
+  let items = Array.isArray(orderData.items) ? orderData.items : [];
+  if (items.length === 0 && typeof orderData.itemsJson === 'string') {
+    try {
+      const parsed = JSON.parse(orderData.itemsJson);
+      if (Array.isArray(parsed)) items = parsed;
+    } catch {
+      items = [];
+    }
+  }
+  if (items.length === 0) return;
+
+  // Agrupa quantidades por productId (caso o mesmo item esteja repetido na sacola)
+  const qtyByProduct = new Map();
+  for (const it of items) {
+    const pid = String(it.productId || '').trim();
+    const qty = Number.parseInt(it.qty, 10) || 0;
+    if (!pid || qty <= 0) continue;
+    qtyByProduct.set(pid, (qtyByProduct.get(pid) || 0) + qty);
+  }
+
+  for (const [productId, qtyToDeduct] of qtyByProduct.entries()) {
+    await deductSingleProductStock(projectId, productId, qtyToDeduct, accessToken);
+  }
+}
+
+async function deductSingleProductStock(projectId, productId, qtyToDeduct, accessToken) {
+  // Até 3 tentativas com controle otimista (updateTime) caso 2 clientes comprem juntos
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const meta = await fetchFirestoreDocWithMeta(projectId, `produtos/${productId}`, accessToken);
+    if (!meta || !meta.data) return;
+    if (meta.data.controlarEstoque === false) return;
+
+    const currentStock = Number(meta.data.estoque || 0);
+    const nextStock = Math.max(0, currentStock - qtyToDeduct);
+
+    const ok = await patchFirestoreDocConditional(
+      projectId,
+      `produtos/${productId}`,
+      {
+        estoque: nextStock,
+        atualizadoEm: Date.now()
+      },
+      accessToken,
+      meta.updateTime
+    );
+    if (ok) return;
+  }
+  console.warn(`Não foi possível concluir a baixa de estoque do produto ${productId} após 3 tentativas.`);
 }
 
 // ============================================================================
 // UTILITÁRIOS FIREBASE FIRESTORE REST API (SEM DEPENDÊNCIAS EXTERNAS)
 // ============================================================================
 async function fetchFirestoreDoc(projectId, docPath, accessToken) {
+  const meta = await fetchFirestoreDocWithMeta(projectId, docPath, accessToken);
+  return meta ? meta.data : null;
+}
+
+async function fetchFirestoreDocWithMeta(projectId, docPath, accessToken) {
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${docPath}`;
   const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
   const res = await fetch(url, { headers });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Falha ao consultar Firestore (${res.status})`);
-  const data = await res.json();
-  return fromFirestoreFields(data.fields || {});
+  const doc = await res.json();
+  return {
+    data: fromFirestoreFields(doc.fields || {}),
+    updateTime: doc.updateTime || null
+  };
+}
+
+async function queryPendingPaymentOrders(projectId, accessToken) {
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:runQuery`;
+  const headers = { 'Content-Type': 'application/json' };
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+
+  const queryPayload = {
+    structuredQuery: {
+      from: [{ collectionId: 'pedidos' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'orderStatus' },
+          op: 'EQUAL',
+          value: { stringValue: 'aguardando_pagamento' }
+        }
+      },
+      limit: 100
+    }
+  };
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(queryPayload)
+  });
+
+  if (!res.ok) {
+    console.error('Erro ao consultar pedidos pendentes no Firestore:', res.status, await res.text());
+    return [];
+  }
+
+  const rows = await res.json().catch(() => []);
+  if (!Array.isArray(rows)) return [];
+
+  const results = [];
+  for (const row of rows) {
+    const doc = row?.document;
+    if (!doc || !doc.name) continue;
+    const id = doc.name.split('/').pop();
+    results.push({
+      id,
+      data: fromFirestoreFields(doc.fields || {}),
+      updateTime: doc.updateTime || null
+    });
+  }
+  return results;
 }
 
 async function saveFirestoreDoc(projectId, docPath, obj, accessToken) {
@@ -668,21 +935,38 @@ async function saveFirestoreDoc(projectId, docPath, obj, accessToken) {
     headers,
     body: JSON.stringify({ fields: toFirestoreFields(obj) })
   });
-  if (!res.ok) console.error('Erro ao salvar pedido no Firestore:', await res.text());
+  if (!res.ok) {
+    console.error('Erro ao salvar documento no Firestore:', res.status, await res.text());
+    return false;
+  }
+  return true;
 }
 
-async function patchFirestoreDoc(projectId, docPath, partialObj, accessToken) {
+async function patchFirestoreDocConditional(projectId, docPath, partialObj, accessToken, expectedUpdateTime = null) {
   const keys = Object.keys(partialObj);
-  const mask = keys.map(k => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
-  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${docPath}?${mask}`;
+  const params = keys.map(k => `updateMask.fieldPaths=${encodeURIComponent(k)}`);
+  if (expectedUpdateTime) {
+    params.push(`currentDocument.updateTime=${encodeURIComponent(expectedUpdateTime)}`);
+  }
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${docPath}?${params.join('&')}`;
   const headers = { 'Content-Type': 'application/json' };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+
   const res = await fetch(url, {
     method: 'PATCH',
     headers,
     body: JSON.stringify({ fields: toFirestoreFields(partialObj) })
   });
-  if (!res.ok) console.error('Erro ao atualizar pedido no Firestore:', await res.text());
+
+  if (res.status === 400 || res.status === 409) {
+    // Pré-condição (updateTime) mudou: outra requisição já atualizou este documento
+    return false;
+  }
+  if (!res.ok) {
+    console.error('Erro ao atualizar documento no Firestore:', res.status, await res.text());
+    return false;
+  }
+  return true;
 }
 
 function fromFirestoreValue(val) {
@@ -805,6 +1089,28 @@ function base64UrlEncodeBytes(bytes) {
 // ============================================================================
 // HELPERS GERAIS E CORS
 // ============================================================================
+function normalizeTimeoutMinutes(value) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isInteger(parsed)) return DEFAULT_PAYMENT_TIMEOUT_MINUTES;
+  return Math.max(1, Math.min(120, parsed));
+}
+
+function sanitizeDeliveryObject(raw, orderMode, deliveryType) {
+  if (orderMode !== 'delivery' || !raw || typeof raw !== 'object') return null;
+  const out = {
+    type: deliveryType || 'home',
+    label: String(raw.label || 'Casa').trim().slice(0, 60),
+    street: String(raw.street || '').trim().slice(0, 140),
+    number: String(raw.number || '').trim().slice(0, 30),
+    district: String(raw.district || '').trim().slice(0, 100),
+    reference: String(raw.reference || '').trim().slice(0, 140),
+    mapsUrl: String(raw.mapsUrl || '').trim().slice(0, 220)
+  };
+  if (typeof raw.lat === 'number' && Number.isFinite(raw.lat)) out.lat = raw.lat;
+  if (typeof raw.lng === 'number' && Number.isFinite(raw.lng)) out.lng = raw.lng;
+  return out;
+}
+
 function formatBrazilPhoneE164(raw) {
   const digits = String(raw || '').replace(/\D/g, '');
   if (!digits) return '';
