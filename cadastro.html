@@ -1,0 +1,2138 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Praia do Borracha — Painel de Gestão</title>
+
+  <!-- Fonte Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            ifood: '#EA1D2C',
+            ifoodHover: '#CC1825',
+            ink: '#2E2E2E',
+            muted: '#717171',
+            surface: '#F7F7F8',
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      background-color: #F7F7F8;
+      color: #2E2E2E;
+      -webkit-font-smoothing: antialiased;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes fadeScale {
+      from { opacity: 0; transform: scale(0.97); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    .animate-modal { animation: fadeScale 0.16s ease-out forwards; }
+  </style>
+</head>
+<body class="font-sans min-h-screen flex flex-col">
+
+  <!-- ==================== CABEÇALHO PRINCIPAL ==================== -->
+  <header class="sticky top-0 z-40 bg-white border-b border-gray-200/80 shadow-xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <!-- Marca -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-ifood text-white flex items-center justify-center shadow-sm shrink-0 overflow-hidden" id="header-store-logo-wrap">
+          <i class="fa-solid fa-beer-mug-empty text-lg" id="header-store-icon"></i>
+          <img id="header-store-img" src="" alt="Logo" class="hidden w-full h-full object-cover">
+        </div>
+        <div class="min-w-0">
+          <h1 id="header-store-name" class="text-sm sm:text-base font-extrabold text-ink truncate leading-tight">Praia do Borracha</h1>
+          <div class="flex items-center gap-1.5 text-[11px] text-muted">
+            <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+            <span id="conn-text">Conectando ao Firebase...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Ações Rápidas -->
+      <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <button type="button" id="open-payment-settings-btn"
+                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs sm:text-sm font-semibold text-emerald-800 transition-colors">
+          <i class="fa-solid fa-shield-halved text-emerald-600"></i>
+          <span class="hidden md:inline">InfinitePay</span>
+        </button>
+
+        <button type="button" id="open-settings-btn"
+                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-xs sm:text-sm font-semibold text-ink transition-colors">
+          <i class="fa-solid fa-store text-muted"></i>
+          <span class="hidden sm:inline">Config. da Loja</span>
+        </button>
+
+        <button type="button" id="open-new-product-btn"
+                class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-lg bg-ifood hover:bg-ifoodHover text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors">
+          <i class="fa-solid fa-plus"></i>
+          <span>Novo Produto</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Barra de Abas Principais -->
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 border-t border-gray-100">
+      <nav class="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar py-2" aria-label="Seções do painel">
+        <button type="button" data-main-tab="produtos"
+                class="main-tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold bg-red-50 text-ifood transition-colors shrink-0">
+          <i class="fa-solid fa-box-open"></i>
+          <span>Produtos</span>
+          <span id="tab-count-produtos" class="px-1.5 py-0.5 rounded-md bg-white text-ifood text-[11px] font-extrabold border border-red-100">0</span>
+        </button>
+
+        <button type="button" data-main-tab="pedidos"
+                class="main-tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold text-muted hover:text-ink hover:bg-gray-50 transition-colors shrink-0">
+          <i class="fa-solid fa-receipt"></i>
+          <span>Pedidos</span>
+          <span id="tab-badge-pedidos" class="hidden px-1.5 py-0.5 rounded-full bg-ifood text-white text-[11px] font-extrabold animate-pulse">0</span>
+        </button>
+
+        <button type="button" data-main-tab="banners"
+                class="main-tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold text-muted hover:text-ink hover:bg-gray-50 transition-colors shrink-0">
+          <i class="fa-regular fa-images"></i>
+          <span>Carrossel / Banners</span>
+          <span id="tab-count-banners" class="px-1.5 py-0.5 rounded-md bg-gray-100 text-muted text-[11px] font-bold">0</span>
+        </button>
+
+        <button type="button" data-main-tab="categorias"
+                class="main-tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold text-muted hover:text-ink hover:bg-gray-50 transition-colors shrink-0">
+          <i class="fa-solid fa-tags"></i>
+          <span>Categorias</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- ==================== CONTEÚDO PRINCIPAL ==================== -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- ==================== ABA 1: PRODUTOS ==================== -->
+    <div id="panel-produtos" class="space-y-5">
+      <!-- KPIs de Produtos -->
+      <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="bg-white rounded-2xl border border-gray-200/80 p-4 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-red-50 text-ifood flex items-center justify-center text-lg shrink-0">
+            <i class="fa-solid fa-boxes-stacked"></i>
+          </div>
+          <div>
+            <p class="text-[11px] font-semibold text-muted uppercase">Total Cadastrado</p>
+            <p id="kpi-total" class="text-xl font-extrabold text-ink">0</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-gray-200/80 p-4 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg shrink-0">
+            <i class="fa-solid fa-circle-check"></i>
+          </div>
+          <div>
+            <p class="text-[11px] font-semibold text-muted uppercase">Ativos no App</p>
+            <p id="kpi-active" class="text-xl font-extrabold text-ink">0</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-gray-200/80 p-4 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-lg shrink-0">
+            <i class="fa-solid fa-percent"></i>
+          </div>
+          <div>
+            <p class="text-[11px] font-semibold text-muted uppercase">Em Promoção</p>
+            <p id="kpi-promo" class="text-xl font-extrabold text-ink">0</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-gray-200/80 p-4 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg shrink-0">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+          </div>
+          <div>
+            <p class="text-[11px] font-semibold text-muted uppercase">Estoque Baixo</p>
+            <p id="kpi-low" class="text-xl font-extrabold text-ink">0</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Filtros de Produtos -->
+      <section class="bg-white rounded-2xl border border-gray-200/80 p-4 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+        <div class="relative flex-1">
+          <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
+          <input id="filter-search" type="text" placeholder="Buscar produto por nome, SKU ou descrição..."
+                 class="w-full h-10 bg-gray-50 border border-gray-200 focus:bg-white focus:border-ifood rounded-lg pl-10 pr-3 text-sm focus:outline-none">
+        </div>
+        <div class="flex flex-wrap sm:flex-nowrap gap-2">
+          <select id="filter-category" class="h-10 bg-gray-50 border border-gray-200 rounded-lg px-3 text-xs sm:text-sm font-medium text-ink focus:outline-none focus:border-ifood">
+            <option value="all">Todas as categorias</option>
+          </select>
+          <select id="filter-status" class="h-10 bg-gray-50 border border-gray-200 rounded-lg px-3 text-xs sm:text-sm font-medium text-ink focus:outline-none focus:border-ifood">
+            <option value="all">Todos os status</option>
+            <option value="active">Somente ativos</option>
+            <option value="inactive">Pausados / Inativos</option>
+            <option value="promo">Em promoção</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Lista / Grade de Produtos -->
+      <section id="products-list" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></section>
+
+      <!-- Estado Vazio Produtos -->
+      <section id="products-empty" class="hidden bg-white rounded-2xl border border-dashed border-gray-300 p-12 text-center">
+        <div class="w-16 h-16 rounded-2xl bg-red-50 text-ifood flex items-center justify-center mx-auto mb-3 text-2xl">
+          <i class="fa-solid fa-box-open"></i>
+        </div>
+        <h3 class="text-base font-bold text-ink">Nenhum produto encontrado</h3>
+        <p class="text-sm text-muted mt-1">Cadastre seu primeiro item ou limpe os filtros acima.</p>
+        <button type="button" id="empty-add-product-btn" class="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-ifood hover:bg-ifoodHover text-white text-xs font-bold">
+          <i class="fa-solid fa-plus"></i> Cadastrar Produto
+        </button>
+      </section>
+    </div>
+
+    <!-- ==================== ABA 2: PEDIDOS (TEMPO REAL) ==================== -->
+    <div id="panel-pedidos" class="hidden space-y-5">
+      <!-- KPIs de Pedidos -->
+      <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="bg-white rounded-2xl border border-gray-200/80 p-4 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-red-50 text-ifood flex items-center justify-center text-lg shrink-0">
+            <i class="fa-solid fa-bell"></i>
+          </div>
+          <div>
+            <p class="text-[11px] font-semibold text-muted uppercase">Novos Pedidos</p>
+            <p id="ord-kpi-new" class="text-xl font-extrabold text-ifood">0</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-gray-200/80 p-4 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-lg shrink-0">
+            <i class="fa-solid fa-fire-burner"></i>
+          </div>
+          <div>
+            <p class="text-[11px] font-semibold text-muted uppercase">Em Andamento</p>
+            <p id="ord-kpi-prep" class="text-xl font-extrabold text-ink">0</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-gray-200/80 p-4 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg shrink-0">
+            <i class="fa-solid fa-check-double"></i>
+          </div>
+          <div>
+            <p class="text-[11px] font-semibold text-muted uppercase">Concluídos</p>
+            <p id="ord-kpi-done" class="text-xl font-extrabold text-ink">0</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-gray-200/80 p-4 flex items-center gap-3.5">
+          <div class="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg shrink-0">
+            <i class="fa-solid fa-wallet"></i>
+          </div>
+          <div>
+            <p class="text-[11px] font-semibold text-muted uppercase">Faturamento</p>
+            <p id="ord-kpi-rev" class="text-lg sm:text-xl font-extrabold text-emerald-700">R$ 0,00</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Filtros e Busca de Pedidos -->
+      <section class="bg-white rounded-2xl border border-gray-200/80 p-4 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+        <div class="flex flex-wrap gap-1.5" id="order-status-filters">
+          <button type="button" data-ord-filter="all" class="ord-filter-btn px-3 py-2 rounded-lg text-xs font-bold bg-ifood text-white transition-colors">Todos</button>
+          <button type="button" data-ord-filter="novo" class="ord-filter-btn px-3 py-2 rounded-lg text-xs font-semibold bg-gray-100 text-muted hover:text-ink transition-colors">Novos</button>
+          <button type="button" data-ord-filter="aguardando_pagamento" class="ord-filter-btn px-3 py-2 rounded-lg text-xs font-semibold bg-gray-100 text-muted hover:text-ink transition-colors">Aguardando Pgto</button>
+          <button type="button" data-ord-filter="aceito" class="ord-filter-btn px-3 py-2 rounded-lg text-xs font-semibold bg-gray-100 text-muted hover:text-ink transition-colors">Aceitos</button>
+          <button type="button" data-ord-filter="pronto" class="ord-filter-btn px-3 py-2 rounded-lg text-xs font-semibold bg-gray-100 text-muted hover:text-ink transition-colors">Prontos / Saiu</button>
+          <button type="button" data-ord-filter="entregue" class="ord-filter-btn px-3 py-2 rounded-lg text-xs font-semibold bg-gray-100 text-muted hover:text-ink transition-colors">Entregues</button>
+          <button type="button" data-ord-filter="cancelado" class="ord-filter-btn px-3 py-2 rounded-lg text-xs font-semibold bg-gray-100 text-muted hover:text-ink transition-colors">Cancelados</button>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <div class="relative flex-1 lg:w-60">
+            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
+            <input id="order-search-input" type="text" placeholder="Buscar código ou cliente..."
+                   class="w-full h-9 bg-gray-50 border border-gray-200 focus:bg-white focus:border-ifood rounded-lg pl-8 pr-3 text-xs focus:outline-none">
+          </div>
+          <button type="button" id="toggle-sound-btn"
+                  class="h-9 px-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 shrink-0">
+            <i class="fa-solid fa-volume-high"></i>
+            <span class="hidden sm:inline">Som ON</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Lista de Pedidos -->
+      <section id="orders-list" class="grid grid-cols-1 lg:grid-cols-2 gap-4"></section>
+
+      <!-- Estado Vazio Pedidos -->
+      <section id="orders-empty" class="hidden bg-white rounded-2xl border border-dashed border-gray-300 p-12 text-center">
+        <div class="w-16 h-16 rounded-2xl bg-gray-100 text-gray-400 flex items-center justify-center mx-auto mb-3 text-2xl">
+          <i class="fa-solid fa-receipt"></i>
+        </div>
+        <h3 class="text-base font-bold text-ink">Nenhum pedido nesta lista</h3>
+        <p class="text-sm text-muted mt-1">Assim que um cliente finalizar o pagamento no app, o pedido aparece aqui em tempo real com aviso sonoro.</p>
+      </section>
+    </div>
+
+    <!-- ==================== ABA 3: CARROSSEL / BANNERS ==================== -->
+    <div id="panel-banners" class="hidden space-y-5">
+      <section class="bg-white rounded-2xl border border-gray-200/80 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base font-bold text-ink">Carrossel de Fotos no Topo do App</h2>
+          <p class="text-xs text-muted mt-0.5">As fotos cadastradas aqui passam automaticamente no topo do aplicativo do cliente.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="inline-flex items-center gap-2 text-xs font-semibold text-ink bg-gray-50 border border-gray-200 px-3 py-2 rounded-lg cursor-pointer">
+            <input id="cfg-carousel-autoplay" type="checkbox" checked class="w-4 h-4 accent-ifood rounded">
+            <span>Passar sozinho</span>
+          </label>
+          <div class="inline-flex items-center gap-2 text-xs font-semibold text-ink bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-lg">
+            <span>Tempo (s):</span>
+            <input id="cfg-carousel-interval" type="number" min="2" max="15" value="4" class="w-12 bg-white border border-gray-200 rounded px-1.5 py-0.5 text-center font-bold">
+          </div>
+          <button type="button" id="save-carousel-cfg-btn" class="px-3 py-2 rounded-lg border border-gray-300 hover:bg-gray-50 text-xs font-bold text-ink">
+            Salvar tempo
+          </button>
+          <button type="button" id="open-new-banner-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-ifood hover:bg-ifoodHover text-white text-xs font-bold shadow-sm">
+            <i class="fa-solid fa-plus"></i> Novo Banner
+          </button>
+        </div>
+      </section>
+
+      <section id="banners-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></section>
+
+      <section id="banners-empty" class="hidden bg-white rounded-2xl border border-dashed border-gray-300 p-12 text-center">
+        <div class="w-16 h-16 rounded-2xl bg-red-50 text-ifood flex items-center justify-center mx-auto mb-3 text-2xl">
+          <i class="fa-regular fa-images"></i>
+        </div>
+        <h3 class="text-base font-bold text-ink">Nenhum banner cadastrado</h3>
+        <p class="text-sm text-muted mt-1">Adicione promoções, combos ou fotos do bar para destacar no topo do app.</p>
+      </section>
+    </div>
+
+    <!-- ==================== ABA 4: CATEGORIAS ==================== -->
+    <div id="panel-categorias" class="hidden space-y-5">
+      <section class="bg-white rounded-2xl border border-gray-200/80 p-5 space-y-4">
+        <div>
+          <h2 class="text-base font-bold text-ink">Adicionar Categoria Personalizada</h2>
+          <p class="text-xs text-muted mt-0.5">Além das categorias padrão, você pode criar novas categorias com emoji para aparecer no app do cliente.</p>
+        </div>
+
+        <form id="category-form" class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+          <div class="sm:col-span-6">
+            <label class="block text-xs font-semibold text-ink mb-1">Nome da Categoria *</label>
+            <input id="new-cat-name" type="text" required placeholder="Ex: Cervejas Artesanais, Petiscos..."
+                   class="w-full h-10 border border-gray-300 focus:border-ifood rounded-lg px-3 text-sm focus:outline-none">
+          </div>
+          <div class="sm:col-span-3">
+            <label class="block text-xs font-semibold text-ink mb-1">Emoji</label>
+            <input id="new-cat-emoji" type="text" value="✨" maxlength="4"
+                   class="w-full h-10 border border-gray-300 focus:border-ifood rounded-lg px-3 text-sm text-center focus:outline-none">
+          </div>
+          <div class="sm:col-span-3">
+            <button type="submit" class="w-full h-10 rounded-lg bg-ifood hover:bg-ifoodHover text-white text-xs font-bold transition-colors">
+              <i class="fa-solid fa-plus mr-1"></i> Criar Categoria
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="bg-white rounded-2xl border border-gray-200/80 p-5 space-y-3">
+        <h3 class="text-sm font-bold text-ink">Categorias Ativas no Sistema</h3>
+        <div id="categories-manage-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ==================== MODAL: CADASTRO / EDIÇÃO DE PRODUTO ==================== -->
+  <div id="product-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-2xl h-full sm:h-auto sm:max-h-[92vh] sm:rounded-2xl flex flex-col overflow-hidden shadow-2xl animate-modal">
+      <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between shrink-0">
+        <h2 id="product-modal-title" class="text-base sm:text-lg font-bold text-ink">Novo Produto</h2>
+        <button type="button" id="close-product-modal" class="w-9 h-9 rounded-full hover:bg-gray-100 text-muted flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form id="product-form" class="flex-1 overflow-y-auto p-5 space-y-4">
+        <input type="hidden" id="prod-id">
+
+        <!-- Imagem do Produto -->
+        <div class="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-ink"><i class="fa-regular fa-image text-ifood mr-1.5"></i>Foto do Produto</span>
+            <button type="button" id="prod-img-clear" class="hidden text-[11px] font-semibold text-ifood hover:underline">Remover foto</button>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="w-20 h-20 rounded-xl bg-white border border-gray-200 overflow-hidden shrink-0 flex items-center justify-center p-1">
+              <img id="prod-img-preview" src="https://placehold.co/180x180/F7F7F7/EA1D2C?text=Foto" alt="Prévia" class="w-full h-full object-contain">
+            </div>
+            <div class="flex-1 space-y-2 min-w-0">
+              <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-ink cursor-pointer">
+                <i class="fa-solid fa-cloud-arrow-up text-ifood"></i>
+                <span>Escolher foto do computador/celular</span>
+                <input id="prod-img-file" type="file" accept="image/*" class="hidden">
+              </label>
+              <input id="prod-img-url" type="url" placeholder="Ou cole o link (URL) da imagem..."
+                     class="w-full border border-gray-300 bg-white focus:border-ifood rounded-lg px-2.5 py-1.5 text-xs focus:outline-none">
+            </div>
+          </div>
+        </div>
+
+        <!-- Nome, Categoria e SKU -->
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div class="sm:col-span-7">
+            <label class="block text-xs font-semibold text-ink mb-1">Nome do Produto *</label>
+            <input id="prod-name" type="text" required placeholder="Ex: Heineken Long Neck 330ml"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+          <div class="sm:col-span-5">
+            <label class="block text-xs font-semibold text-ink mb-1">Categoria *</label>
+            <select id="prod-category" class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none bg-white"></select>
+          </div>
+        </div>
+
+        <!-- Preço, Promoção e Estoque -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Preço (R$) *</label>
+            <input id="prod-price" type="number" step="0.01" min="0.01" required placeholder="0,00"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Preço Promo (R$)</label>
+            <input id="prod-promo" type="number" step="0.01" min="0" placeholder="Opcional"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Unidade / Tam.</label>
+            <input id="prod-unit" type="text" placeholder="Ex: 600ml"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Estoque</label>
+            <input id="prod-stock" type="number" min="0" value="50"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+        </div>
+
+        <!-- Extras -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">SKU / Código</label>
+            <input id="prod-sku" type="text" placeholder="Opcional"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Tempo de Preparo</label>
+            <input id="prod-prep" type="text" placeholder="Ex: 15-20 min"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Selo / Destaque</label>
+            <input id="prod-badge" type="text" placeholder="Ex: Bem gelada!"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+        </div>
+
+        <!-- Descrição -->
+        <div>
+          <label class="block text-xs font-semibold text-ink mb-1">Descrição</label>
+          <textarea id="prod-desc" rows="2" placeholder="Ingredientes, detalhes da porção ou bebida..."
+                    class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none resize-none"></textarea>
+        </div>
+
+        <!-- Toggles -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <label class="flex items-center gap-2 p-2.5 rounded-xl border border-gray-200 bg-gray-50 cursor-pointer text-xs font-semibold text-ink">
+            <input id="prod-active" type="checkbox" checked class="w-4 h-4 accent-emerald-600 rounded">
+            <span>Ativo no cardápio</span>
+          </label>
+          <label class="flex items-center gap-2 p-2.5 rounded-xl border border-gray-200 bg-gray-50 cursor-pointer text-xs font-semibold text-ink">
+            <input id="prod-featured" type="checkbox" class="w-4 h-4 accent-ifood rounded">
+            <span>Produto Destaque</span>
+          </label>
+          <label class="flex items-center gap-2 p-2.5 rounded-xl border border-gray-200 bg-gray-50 cursor-pointer text-xs font-semibold text-ink">
+            <input id="prod-control-stock" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded">
+            <span>Controlar Estoque</span>
+          </label>
+        </div>
+
+        <!-- Adicionais -->
+        <div class="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-ink">Adicionais / Complementos</span>
+            <button type="button" id="add-addon-row-btn" class="text-xs font-bold text-ifood hover:underline">
+              <i class="fa-solid fa-plus mr-1"></i>Adicionar opção
+            </button>
+          </div>
+          <div id="addons-container" class="space-y-2"></div>
+        </div>
+      </form>
+
+      <div class="px-5 py-3.5 border-t border-gray-100 bg-white flex items-center justify-end gap-2.5 shrink-0">
+        <button type="button" id="cancel-product-btn" class="px-4 py-2.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-xs font-bold text-ink">Cancelar</button>
+        <button type="submit" form="product-form" id="save-product-btn" class="px-5 py-2.5 rounded-lg bg-ifood hover:bg-ifoodHover text-white text-xs font-bold shadow-sm">
+          Salvar Produto
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: BANNER / CARROSSEL ==================== -->
+  <div id="banner-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-lg h-full sm:h-auto sm:max-h-[92vh] sm:rounded-2xl flex flex-col overflow-hidden shadow-2xl animate-modal">
+      <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between shrink-0">
+        <h2 id="banner-modal-title" class="text-base font-bold text-ink">Novo Banner</h2>
+        <button type="button" id="close-banner-modal" class="w-9 h-9 rounded-full hover:bg-gray-100 text-muted flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form id="banner-form" class="flex-1 overflow-y-auto p-5 space-y-4">
+        <input type="hidden" id="banner-id">
+
+        <div class="space-y-2">
+          <div class="w-full aspect-[16/8] rounded-xl bg-gray-100 border border-gray-200 overflow-hidden flex items-center justify-center">
+            <img id="banner-img-preview" src="https://placehold.co/800x400/F7F7F7/EA1D2C?text=Banner+16:8" alt="Prévia Banner" class="w-full h-full object-cover">
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-ink cursor-pointer">
+              <i class="fa-solid fa-cloud-arrow-up text-ifood"></i>
+              <span>Escolher foto</span>
+              <input id="banner-img-file" type="file" accept="image/*" class="hidden">
+            </label>
+            <input id="banner-img-url" type="url" placeholder="Ou cole URL da foto..."
+                   class="flex-1 min-w-[160px] border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-ifood">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Título (opcional)</label>
+            <input id="banner-title" type="text" placeholder="Ex: Happy Hour de Sexta"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Ao clicar, abrir categoria</label>
+            <select id="banner-category" class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm bg-white focus:outline-none">
+              <option value="">Nenhuma ação</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-ink mb-1">Subtítulo (opcional)</label>
+          <input id="banner-subtitle" type="text" placeholder="Ex: Chopp em dobro até as 20h"
+                 class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+        </div>
+
+        <div class="grid grid-cols-3 gap-3 items-end">
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Ajuste da foto</label>
+            <select id="banner-fit" class="w-full border border-gray-300 rounded-lg px-2.5 py-2 text-xs bg-white focus:outline-none">
+              <option value="cover">Preencher</option>
+              <option value="contain">Inteira</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Ordem</label>
+            <input id="banner-order" type="number" min="1" value="1"
+                   class="w-full border border-gray-300 rounded-lg px-2.5 py-2 text-xs focus:outline-none">
+          </div>
+          <label class="flex items-center gap-2 h-9 px-2.5 rounded-lg border border-gray-200 bg-gray-50 text-xs font-semibold cursor-pointer">
+            <input id="banner-active" type="checkbox" checked class="w-4 h-4 accent-emerald-600 rounded">
+            <span>Ativo</span>
+          </label>
+        </div>
+      </form>
+
+      <div class="px-5 py-3.5 border-t border-gray-100 bg-white flex items-center justify-end gap-2.5 shrink-0">
+        <button type="button" id="cancel-banner-btn" class="px-4 py-2 rounded-lg border border-gray-200 text-xs font-bold text-ink">Cancelar</button>
+        <button type="submit" form="banner-form" id="save-banner-btn" class="px-5 py-2 rounded-lg bg-ifood hover:bg-ifoodHover text-white text-xs font-bold">Salvar Banner</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CONFIGURAÇÕES DA LOJA E INFINITEPAY ==================== -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-xl h-full sm:h-auto sm:max-h-[92vh] sm:rounded-2xl flex flex-col overflow-hidden shadow-2xl animate-modal">
+      <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between shrink-0">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-ink">Configurações da Loja</h2>
+          <p class="text-[11px] text-muted">Sincronizado em tempo real com o App do Cliente</p>
+        </div>
+        <button type="button" id="close-settings-btn" class="w-9 h-9 rounded-full hover:bg-gray-100 text-muted flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- Abas Internas -->
+      <div class="px-5 pt-3 bg-gray-50/60 border-b border-gray-100 flex gap-2 shrink-0">
+        <button type="button" id="cfg-tab-loja"
+                class="px-4 py-2 rounded-t-lg text-xs font-bold border-b-2 border-ifood text-ifood bg-white">
+          <i class="fa-solid fa-store mr-1.5"></i>Dados & GPS da Loja
+        </button>
+        <button type="button" id="cfg-tab-pagamento"
+                class="px-4 py-2 rounded-t-lg text-xs font-semibold border-b-2 border-transparent text-muted hover:text-ink">
+          <i class="fa-solid fa-shield-halved mr-1.5 text-emerald-600"></i>Pagamentos & InfinitePay
+        </button>
+      </div>
+
+      <form id="settings-form" class="flex-1 overflow-y-auto p-5">
+        <!-- ABA 1: DADOS DA LOJA -->
+        <div id="cfg-panel-loja" class="space-y-4">
+          <!-- Foto / Fachada da Loja -->
+          <div class="p-3.5 rounded-xl border border-gray-200 bg-gray-50/60 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-ink flex items-center gap-1.5">
+                <i class="fa-regular fa-image text-ifood"></i> Foto / Fachada da Loja
+              </span>
+              <button type="button" id="cfg-photo-clear" class="hidden text-[11px] font-semibold text-ifood hover:underline">Remover foto</button>
+            </div>
+            <div class="flex items-center gap-3">
+              <div class="w-16 h-16 rounded-xl bg-white border border-gray-200 overflow-hidden shrink-0 flex items-center justify-center">
+                <img id="cfg-photo-prev" src="https://placehold.co/160x160/EA1D2C/FFFFFF?text=Bar" alt="Foto da Loja" class="w-full h-full object-cover">
+              </div>
+              <div class="flex-1 space-y-2 min-w-0">
+                <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-ink cursor-pointer transition-colors">
+                  <i class="fa-solid fa-cloud-arrow-up text-ifood"></i>
+                  <span>Escolher foto do aparelho</span>
+                  <input id="cfg-photo-file" type="file" accept="image/*" class="hidden">
+                </label>
+                <input id="cfg-photo-url" type="url" placeholder="Ou cole o link (URL) da foto da loja..."
+                       class="w-full border border-gray-300 bg-white focus:border-ifood rounded-lg px-2.5 py-1.5 text-xs focus:outline-none">
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Nome da Loja / Bar</label>
+            <input id="cfg-name" type="text" value="Praia do Borracha" placeholder="Ex: Praia do Borracha"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+
+          <!-- Endereço + GPS da Loja -->
+          <div class="p-3.5 rounded-xl border border-gray-200 bg-gray-50/60 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-ink flex items-center gap-1.5">
+                <i class="fa-solid fa-location-dot text-ifood"></i> Endereço e GPS do Estabelecimento
+              </span>
+              <button type="button" id="cfg-maps-test" class="text-[11px] font-semibold text-blue-600 hover:underline inline-flex items-center gap-1">
+                <i class="fa-solid fa-map-location-dot"></i> Testar no Maps
+              </button>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-muted mb-1">Endereço completo (exibido no App do Cliente)</label>
+              <input id="cfg-address" type="text" placeholder="Ex: Av. Beira Mar, 120 - Centro, Belém - PA"
+                     class="w-full border border-gray-300 bg-white focus:border-ifood rounded-lg px-3 py-2 text-xs focus:outline-none">
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[11px] font-semibold text-muted mb-1">Latitude (GPS)</label>
+                <input id="cfg-lat" type="text" inputmode="decimal" placeholder="Ex: -1.45583"
+                       class="w-full border border-gray-300 bg-white focus:border-ifood rounded-lg px-3 py-1.5 text-xs font-mono focus:outline-none">
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-muted mb-1">Longitude (GPS)</label>
+                <input id="cfg-lng" type="text" inputmode="decimal" placeholder="Ex: -48.50444"
+                       class="w-full border border-gray-300 bg-white focus:border-ifood rounded-lg px-3 py-1.5 text-xs font-mono focus:outline-none">
+              </div>
+            </div>
+            <button type="button" id="cfg-gps-btn"
+                    class="w-full py-2 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors">
+              <i class="fa-solid fa-location-crosshairs"></i>
+              <span>Capturar localização GPS atual da loja</span>
+            </button>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">WhatsApp para Receber Pedidos (com DDD)</label>
+            <input id="cfg-whatsapp" type="tel" placeholder="Ex: 5591999998888"
+                   class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-ink mb-1">Taxa de Entrega (R$)</label>
+              <input id="cfg-fee" type="number" step="0.01" min="0" value="0"
+                     class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-ink mb-1">Pedido Mínimo (R$)</label>
+              <input id="cfg-min" type="number" step="0.01" min="0" value="0"
+                     class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+            </div>
+          </div>
+
+          <label class="flex items-center justify-between p-3.5 rounded-xl border border-gray-200 bg-gray-50/60 cursor-pointer">
+            <div>
+              <span class="block text-xs font-bold text-ink">Loja Aberta para Pedidos</span>
+              <span class="block text-[11px] text-muted">Desative para pausar temporariamente o recebimento de pedidos.</span>
+            </div>
+            <input id="cfg-open" type="checkbox" checked class="w-5 h-5 accent-emerald-600 rounded">
+          </label>
+        </div>
+
+        <!-- ABA 2: PAGAMENTOS & INFINITEPAY -->
+        <div id="cfg-panel-pagamento" class="hidden space-y-4">
+          <div class="space-y-2">
+            <label class="block text-xs font-bold text-ink">Modo de Pagamento Ativo</label>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label class="flex items-center gap-2 p-3 rounded-xl border border-gray-200 cursor-pointer has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50/60">
+                <input type="radio" name="cfg-pay-mode" value="infinitepay" checked class="accent-emerald-600">
+                <div>
+                  <span class="block text-xs font-bold text-ink">InfinitePay</span>
+                  <span class="block text-[10px] text-muted">Automático</span>
+                </div>
+              </label>
+              <label class="flex items-center gap-2 p-3 rounded-xl border border-gray-200 cursor-pointer has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50/60">
+                <input type="radio" name="cfg-pay-mode" value="both" class="accent-emerald-600">
+                <div>
+                  <span class="block text-xs font-bold text-ink">Ambos</span>
+                  <span class="block text-[10px] text-muted">Online + Entrega</span>
+                </div>
+              </label>
+              <label class="flex items-center gap-2 p-3 rounded-xl border border-gray-200 cursor-pointer has-[:checked]:border-ifood has-[:checked]:bg-red-50/40">
+                <input type="radio" name="cfg-pay-mode" value="manual" class="accent-ifood">
+                <div>
+                  <span class="block text-xs font-bold text-ink">Manual</span>
+                  <span class="block text-[10px] text-muted">Na entrega</span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Bloco InfinitePay -->
+          <div id="cfg-infinitepay-section" class="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-extrabold">IP</div>
+              <div>
+                <h3 class="text-xs font-bold text-ink">Servidor InfinitePay (Cloudflare Worker)</h3>
+                <p class="text-[11px] text-muted">Detecta automaticamente quando o dinheiro cai na conta</p>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-ink mb-1">Sua InfiniteTag (sem o cifrão $)</label>
+              <input id="cfg-ip-handle" type="text" placeholder="Ex: praiadoborracha"
+                     class="w-full border border-gray-300 bg-white focus:border-emerald-600 rounded-lg px-3 py-2 text-sm focus:outline-none">
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-ink mb-1">URL do Cloudflare Worker *</label>
+              <div class="flex gap-2">
+                <input id="cfg-worker-url" type="url" placeholder="https://checkout-praia-borracha.seunome.workers.dev"
+                       class="flex-1 border border-gray-300 bg-white focus:border-emerald-600 rounded-lg px-3 py-2 text-xs font-mono focus:outline-none">
+                <button type="button" id="test-worker-btn"
+                        class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0 transition-colors">
+                  Testar
+                </button>
+              </div>
+              <p id="worker-test-status" class="hidden text-[11px] font-semibold mt-1.5"></p>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <label class="flex items-center gap-2 p-2.5 rounded-lg border border-emerald-200 bg-white cursor-pointer text-xs font-semibold text-ink">
+                <input id="cfg-ip-pix" type="checkbox" checked class="w-4 h-4 accent-emerald-600 rounded">
+                <span>PIX InfinitePay</span>
+              </label>
+              <label class="flex items-center gap-2 p-2.5 rounded-lg border border-emerald-200 bg-white cursor-pointer text-xs font-semibold text-ink">
+                <input id="cfg-ip-card" type="checkbox" checked class="w-4 h-4 accent-emerald-600 rounded">
+                <span>Cartão InfinitePay</span>
+              </label>
+            </div>
+
+            <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
+              <i class="fa-solid fa-lock text-amber-600 mt-0.5 shrink-0"></i>
+              <span>
+                <strong>Sincronizado com o App Android:</strong> Assim que você salvar a <strong>URL do Cloudflare Worker</strong> aqui, o aplicativo do cliente passa a gerar pagamentos PIX/Cartão na InfinitePay com confirmação automática! Mantenha sua <code>INFINITEPAY_API_KEY</code> somente nos <strong>Secrets do Cloudflare</strong>.
+              </span>
+            </div>
+          </div>
+
+          <!-- Bloco Pagamento Manual -->
+          <div id="cfg-manual-section" class="p-4 rounded-xl border border-gray-200 bg-gray-50/70 space-y-3">
+            <h3 class="text-xs font-bold text-ink">Opções de Pagamento Manual (Fallback / Web)</h3>
+            <div>
+              <label class="block text-xs font-semibold text-ink mb-1">Chave PIX da Loja</label>
+              <input id="cfg-pix" type="text" placeholder="Ex: pix@praiadorracha.com.br"
+                     class="w-full border border-gray-300 bg-white focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <label class="flex items-center gap-1.5 p-2 rounded-lg border border-gray-200 bg-white text-xs font-semibold cursor-pointer">
+                <input id="cfg-accept-pix" type="checkbox" checked class="w-4 h-4 accent-ifood">
+                <span>PIX</span>
+              </label>
+              <label class="flex items-center gap-1.5 p-2 rounded-lg border border-gray-200 bg-white text-xs font-semibold cursor-pointer">
+                <input id="cfg-accept-card" type="checkbox" checked class="w-4 h-4 accent-ifood">
+                <span>Cartão</span>
+              </label>
+              <label class="flex items-center gap-1.5 p-2 rounded-lg border border-gray-200 bg-white text-xs font-semibold cursor-pointer">
+                <input id="cfg-accept-cash" type="checkbox" checked class="w-4 h-4 accent-ifood">
+                <span>Dinheiro</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </form>
+
+      <div class="px-5 py-3.5 border-t border-gray-100 bg-white flex items-center justify-end gap-2.5 shrink-0">
+        <button type="button" id="cancel-settings-btn" class="px-4 py-2.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-xs font-bold text-ink">Cancelar</button>
+        <button type="submit" form="settings-form" id="save-settings-btn" class="px-5 py-2.5 rounded-lg bg-ifood hover:bg-ifoodHover text-white text-xs font-bold shadow-sm">
+          Salvar Configurações
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CONFIRMAR EXCLUSÃO ==================== -->
+  <div id="delete-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-2xl p-6 shadow-2xl animate-modal space-y-4 text-center">
+      <div class="w-12 h-12 rounded-full bg-red-50 text-ifood flex items-center justify-center mx-auto text-xl">
+        <i class="fa-solid fa-trash-can"></i>
+      </div>
+      <div>
+        <h3 class="text-base font-bold text-ink">Confirmar exclusão</h3>
+        <p id="delete-modal-msg" class="text-xs text-muted mt-1">Tem certeza que deseja excluir este item? Esta ação não pode ser desfeita.</p>
+      </div>
+      <div class="flex gap-2 pt-1">
+        <button type="button" id="cancel-delete-btn" class="flex-1 py-2.5 rounded-lg border border-gray-200 text-xs font-bold text-ink hover:bg-gray-50">Cancelar</button>
+        <button type="button" id="confirm-delete-btn" class="flex-1 py-2.5 rounded-lg bg-ifood hover:bg-ifoodHover text-white text-xs font-bold">Excluir</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CANCELAR PEDIDO ==================== -->
+  <div id="cancel-order-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-2xl p-6 shadow-2xl animate-modal space-y-4">
+      <div>
+        <h3 class="text-base font-bold text-ink">Cancelar Pedido</h3>
+        <p class="text-xs text-muted mt-1">Informe o motivo para o cliente visualizar no acompanhamento ao vivo (opcional).</p>
+      </div>
+      <input id="cancel-order-reason" type="text" placeholder="Ex: Produto esgotado no momento"
+             class="w-full border border-gray-300 focus:border-ifood rounded-lg px-3 py-2 text-sm focus:outline-none">
+      <div class="flex gap-2 pt-1">
+        <button type="button" id="close-cancel-order-btn" class="flex-1 py-2.5 rounded-lg border border-gray-200 text-xs font-bold text-ink">Voltar</button>
+        <button type="button" id="confirm-cancel-order-btn" class="flex-1 py-2.5 rounded-lg bg-ifood hover:bg-ifoodHover text-white text-xs font-bold">Confirmar Cancelamento</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ==================== FIREBASE + LÓGICA DO PAINEL ==================== -->
+  <script type="module">
+    import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      initializeFirestore, getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDUJL1hWNzbTNxlt7di7WJzfaf7JcVZdf8",
+      authDomain: "pria-do-borracha.firebaseapp.com",
+      projectId: "pria-do-borracha",
+      storageBucket: "pria-do-borracha.firebasestorage.app",
+      messagingSenderId: "457066261081",
+      appId: "1:457066261081:web:098345cb36baafc9185f48"
+    };
+
+    const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+    let db;
+    try {
+      db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+    } catch {
+      db = getFirestore(app);
+    }
+
+    const produtosCol = collection(db, 'produtos');
+    const pedidosCol = collection(db, 'pedidos');
+    const bannersCol = collection(db, 'banners');
+    const lojaDoc = doc(db, 'config', 'loja');
+
+    const DEFAULT_CATEGORIES = [
+      'Chopp & Cervejas',
+      'Drinks',
+      'Porções',
+      'Lanches',
+      'Espetos',
+      'Combos',
+      'Destilados',
+      'Vinhos',
+      'Sem Álcool',
+      'Sobremesas'
+    ];
+
+    const state = {
+      activeMainTab: 'produtos',
+      products: [],
+      orders: [],
+      banners: [],
+      orderFilter: 'all',
+      soundEnabled: true,
+      ordersInitialized: false,
+      knownOrderIds: new Set(),
+      pendingCancelOrderId: null,
+      categories: [...DEFAULT_CATEGORIES],
+      categoryMeta: {},
+      uploadedImage: '',
+      uploadedBannerImage: '',
+      uploadedStorePhoto: '',
+      pendingDeleteId: null,
+      pendingDeleteType: 'product',
+      storeName: 'Praia do Borracha'
+    };
+
+    // ==================== UTILITÁRIOS ====================
+    const formatBRL = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatDate(ts) {
+      if (!ts) return '—';
+      try {
+        return new Date(Number(ts)).toLocaleString('pt-BR', {
+          day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+        });
+      } catch {
+        return '—';
+      }
+    }
+
+    function showToast(msg, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const color = type === 'error' ? 'bg-red-600' : 'bg-ink';
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto ${color} text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-lg flex items-center gap-2 animate-modal`;
+      el.innerHTML = `<i class="fa-solid ${type === 'error' ? 'fa-circle-exclamation' : 'fa-check-circle'}"></i><span>${escapeHtml(msg)}</span>`;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity .25s';
+        setTimeout(() => el.remove(), 260);
+      }, 2800);
+    }
+
+    function playNewOrderSound() {
+      if (!state.soundEnabled) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const notes = [880, 1174.66];
+        notes.forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.15, ctx.currentTime + i * 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.16 + 0.25);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + i * 0.16);
+          osc.stop(ctx.currentTime + i * 0.16 + 0.26);
+        });
+      } catch {}
+    }
+
+    function compressImageFile(file, maxWidth = 800, quality = 0.82) {
+      return new Promise((resolve, reject) => {
+        if (!file.type.startsWith('image/')) {
+          reject(new Error('Selecione um arquivo de imagem válido.'));
+          return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Falha ao ler o arquivo de imagem.'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('Imagem corrompida ou não suportada.'));
+          img.onload = () => {
+            const scale = Math.min(1, maxWidth / img.width);
+            const w = Math.round(img.width * scale);
+            const h = Math.round(img.height * scale);
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    // ==================== NAVEGAÇÃO PRINCIPAL ====================
+    function switchMainTab(tab) {
+      state.activeMainTab = tab;
+      ['produtos', 'pedidos', 'banners', 'categorias'].forEach(t => {
+        document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== tab);
+      });
+      document.querySelectorAll('.main-tab-btn').forEach(btn => {
+        const active = btn.dataset.mainTab === tab;
+        btn.className = `main-tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm transition-colors shrink-0 ${
+          active ? 'font-bold bg-red-50 text-ifood' : 'font-semibold text-muted hover:text-ink hover:bg-gray-50'
+        }`;
+      });
+    }
+
+    document.querySelectorAll('.main-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchMainTab(btn.dataset.mainTab));
+    });
+
+    // ==================== CATEGORIAS ====================
+    function getAllCategories() {
+      const set = new Set([...DEFAULT_CATEGORIES, ...state.categories]);
+      return [...set];
+    }
+
+    function renderCategorySelects() {
+      const cats = getAllCategories();
+      const filterEl = document.getElementById('filter-category');
+      const prevFilter = filterEl.value;
+      filterEl.innerHTML = `<option value="all">Todas as categorias</option>` +
+        cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      if (cats.includes(prevFilter)) filterEl.value = prevFilter;
+
+      const prodCatEl = document.getElementById('prod-category');
+      const prevProdCat = prodCatEl.value;
+      prodCatEl.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      if (cats.includes(prevProdCat)) prodCatEl.value = prevProdCat;
+
+      const bannerCatEl = document.getElementById('banner-category');
+      const prevBannerCat = bannerCatEl.value;
+      bannerCatEl.innerHTML = `<option value="">Nenhuma ação</option><option value="Promoções">Promoções</option>` +
+        cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      bannerCatEl.value = prevBannerCat || '';
+
+      renderCategoriesManager();
+    }
+
+    function renderCategoriesManager() {
+      const container = document.getElementById('categories-manage-list');
+      const cats = getAllCategories();
+      container.innerHTML = cats.map(name => {
+        const isDefault = DEFAULT_CATEGORIES.includes(name);
+        const emoji = state.categoryMeta?.[name]?.emoji || '🏷️';
+        const count = state.products.filter(p => p.categoria === name).length;
+        return `
+          <div class="flex items-center justify-between p-3 rounded-xl border border-gray-200 bg-gray-50/70">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-9 h-9 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-lg shrink-0">${escapeHtml(emoji)}</span>
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-ink truncate">${escapeHtml(name)}</p>
+                <p class="text-[11px] text-muted">${count} ${count === 1 ? 'produto' : 'produtos'}${isDefault ? ' • Padrão' : ''}</p>
+              </div>
+            </div>
+            ${!isDefault ? `
+              <button type="button" data-del-cat="${escapeHtml(name)}" class="w-8 h-8 rounded-lg hover:bg-red-50 text-ifood flex items-center justify-center shrink-0" title="Remover categoria">
+                <i class="fa-solid fa-trash-can text-xs"></i>
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      container.querySelectorAll('[data-del-cat]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const name = btn.dataset.delCat;
+          const next = state.categories.filter(c => c !== name);
+          const nextMeta = { ...state.categoryMeta };
+          delete nextMeta[name];
+          try {
+            await setDoc(lojaDoc, { customCategories: next, categoryMeta: nextMeta }, { merge: true });
+            showToast(`Categoria "${name}" removida.`);
+          } catch (err) {
+            showToast('Erro ao remover categoria: ' + err.message, 'error');
+          }
+        });
+      });
+    }
+
+    document.getElementById('category-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('new-cat-name').value.trim();
+      const emoji = document.getElementById('new-cat-emoji').value.trim() || '✨';
+      if (!name) return;
+      const next = [...new Set([...state.categories, name])];
+      const nextMeta = { ...state.categoryMeta, [name]: { emoji, bg: '#EEF4FF' } };
+      try {
+        await setDoc(lojaDoc, { customCategories: next, categoryMeta: nextMeta }, { merge: true });
+        document.getElementById('new-cat-name').value = '';
+        showToast(`Categoria "${name}" criada!`);
+      } catch (err) {
+        showToast('Erro ao criar categoria: ' + err.message, 'error');
+      }
+    });
+
+    // ==================== PRODUTOS ====================
+    function renderProducts() {
+      const q = document.getElementById('filter-search').value.trim().toLowerCase();
+      const cat = document.getElementById('filter-category').value;
+      const st = document.getElementById('filter-status').value;
+
+      document.getElementById('tab-count-produtos').textContent = state.products.length;
+      document.getElementById('kpi-total').textContent = state.products.length;
+      document.getElementById('kpi-active').textContent = state.products.filter(p => p.ativo !== false).length;
+      document.getElementById('kpi-promo').textContent = state.products.filter(p => Number(p.precoPromocional) > 0 && Number(p.precoPromocional) < Number(p.preco)).length;
+      document.getElementById('kpi-low').textContent = state.products.filter(p => p.controlarEstoque !== false && Number(p.estoque || 0) <= 5).length;
+
+      const filtered = state.products
+        .filter(p => {
+          if (cat !== 'all' && p.categoria !== cat) return false;
+          if (st === 'active' && p.ativo === false) return false;
+          if (st === 'inactive' && p.ativo !== false) return false;
+          if (st === 'promo' && !(Number(p.precoPromocional) > 0 && Number(p.precoPromocional) < Number(p.preco))) return false;
+          if (q) {
+            const hay = `${p.nome || ''} ${p.sku || ''} ${p.descricao || ''} ${p.categoria || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => (b.criadoEm || 0) - (a.criadoEm || 0));
+
+      const listEl = document.getElementById('products-list');
+      const emptyEl = document.getElementById('products-empty');
+
+      if (!filtered.length) {
+        listEl.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+      }
+      emptyEl.classList.add('hidden');
+
+      listEl.innerHTML = filtered.map(p => {
+        const preco = Number(p.preco || 0);
+        const promo = Number(p.precoPromocional || 0);
+        const isPromo = promo > 0 && promo < preco;
+        const active = p.ativo !== false;
+        const lowStock = p.controlarEstoque !== false && Number(p.estoque || 0) <= 5;
+        const img = p.imagem || 'https://placehold.co/180x180/F7F7F7/EA1D2C?text=Bar';
+
+        return `
+          <article class="bg-white rounded-2xl border border-gray-200/80 p-4 flex flex-col justify-between gap-3 ${!active ? 'opacity-65' : ''}">
+            <div class="flex items-start gap-3">
+              <div class="w-20 h-20 rounded-xl bg-white border border-gray-100 p-1 shrink-0 flex items-center justify-center overflow-hidden">
+                <img src="${img}" alt="${escapeHtml(p.nome)}" class="w-full h-full object-contain"
+                     onerror="this.src='https://placehold.co/180x180/F7F7F7/EA1D2C?text=Bar'">
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex items-start justify-between gap-2">
+                  <h3 class="text-sm font-bold text-ink truncate">${escapeHtml(p.nome)}</h3>
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${active ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-muted'}">
+                    ${active ? 'Ativo' : 'Pausado'}
+                  </span>
+                </div>
+                <p class="text-[11px] text-muted mt-0.5 truncate">${escapeHtml(p.categoria || 'Bar')}${p.unidade ? ` • ${escapeHtml(p.unidade)}` : ''}</p>
+                <div class="flex items-baseline gap-2 mt-1.5">
+                  <span class="text-sm font-extrabold ${isPromo ? 'text-emerald-700' : 'text-ink'}">${formatBRL(isPromo ? promo : preco)}</span>
+                  ${isPromo ? `<span class="text-[11px] text-gray-400 line-through">${formatBRL(preco)}</span>` : ''}
+                </div>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                  ${p.destaque ? '<span class="px-1.5 py-0.5 rounded bg-red-50 text-ifood text-[10px] font-bold">Destaque</span>' : ''}
+                  ${p.controlarEstoque !== false ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${lowStock ? 'bg-amber-50 text-amber-800' : 'bg-gray-100 text-muted'}">Est: ${Number(p.estoque || 0)}</span>` : ''}
+                  ${Array.isArray(p.adicionais) && p.adicionais.length ? `<span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-semibold">+${p.adicionais.length} adc.</span>` : ''}
+                </div>
+              </div>
+            </div>
+
+            <div class="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+              <button type="button" data-toggle-prod="${p.id}" data-active="${active}"
+                      class="px-2.5 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-[11px] font-semibold text-ink">
+                <i class="fa-solid ${active ? 'fa-pause text-amber-600' : 'fa-play text-emerald-600'} mr-1"></i>
+                ${active ? 'Pausar' : 'Ativar'}
+              </button>
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-edit-prod="${p.id}"
+                        class="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-xs font-bold text-ink">
+                  <i class="fa-solid fa-pen mr-1"></i>Editar
+                </button>
+                <button type="button" data-del-prod="${p.id}"
+                        class="w-8 h-8 rounded-lg hover:bg-red-50 text-ifood flex items-center justify-center" title="Excluir">
+                  <i class="fa-solid fa-trash-can text-xs"></i>
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-toggle-prod]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.toggleProd;
+          const isCurrentlyActive = btn.dataset.active === 'true';
+          try {
+            await updateDoc(doc(db, 'produtos', id), { ativo: !isCurrentlyActive, atualizadoEm: Date.now() });
+            showToast(isCurrentlyActive ? 'Produto pausado no app.' : 'Produto ativado no app!');
+          } catch (err) {
+            showToast('Erro ao alterar status: ' + err.message, 'error');
+          }
+        });
+      });
+
+      listEl.querySelectorAll('[data-edit-prod]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const prod = state.products.find(x => x.id === btn.dataset.editProd);
+          if (prod) openProductModal(prod);
+        });
+      });
+
+      listEl.querySelectorAll('[data-del-prod]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const prod = state.products.find(x => x.id === btn.dataset.delProd);
+          openDeleteModal(btn.dataset.delProd, 'product', `Deseja excluir o produto "${prod?.nome || ''}"?`);
+        });
+      });
+    }
+
+    document.getElementById('filter-search').addEventListener('input', renderProducts);
+    document.getElementById('filter-category').addEventListener('change', renderProducts);
+    document.getElementById('filter-status').addEventListener('change', renderProducts);
+
+    // Modal de Produto
+    function updateProductImagePreview() {
+      const url = document.getElementById('prod-img-url').value.trim();
+      const src = state.uploadedImage || url;
+      document.getElementById('prod-img-preview').src = src || 'https://placehold.co/180x180/F7F7F7/EA1D2C?text=Foto';
+      document.getElementById('prod-img-clear').classList.toggle('hidden', !src);
+    }
+
+    function addAddonRow(nome = '', preco = '') {
+      const container = document.getElementById('addons-container');
+      const row = document.createElement('div');
+      row.className = 'addon-row flex items-center gap-2';
+      row.innerHTML = `
+        <input type="text" class="addon-name flex-1 border border-gray-300 bg-white rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-ifood" placeholder="Ex: Limão e Gelo" value="${escapeHtml(nome)}">
+        <input type="number" step="0.01" min="0" class="addon-price w-24 border border-gray-300 bg-white rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-ifood" placeholder="R$ 0,00" value="${preco}">
+        <button type="button" class="remove-addon w-8 h-8 rounded-lg hover:bg-red-50 text-ifood flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-xmark text-xs"></i>
+        </button>
+      `;
+      row.querySelector('.remove-addon').addEventListener('click', () => row.remove());
+      container.appendChild(row);
+    }
+
+    document.getElementById('add-addon-row-btn').addEventListener('click', () => addAddonRow());
+
+    function openProductModal(product = null) {
+      document.getElementById('product-form').reset();
+      document.getElementById('addons-container').innerHTML = '';
+      state.uploadedImage = '';
+
+      if (product) {
+        document.getElementById('product-modal-title').textContent = 'Editar Produto';
+        document.getElementById('prod-id').value = product.id;
+        document.getElementById('prod-name').value = product.nome || '';
+        document.getElementById('prod-category').value = product.categoria || DEFAULT_CATEGORIES[0];
+        document.getElementById('prod-price').value = product.preco ?? '';
+        document.getElementById('prod-promo').value = product.precoPromocional || '';
+        document.getElementById('prod-unit').value = product.unidade || '';
+        document.getElementById('prod-stock').value = product.estoque ?? 50;
+        document.getElementById('prod-sku').value = product.sku || '';
+        document.getElementById('prod-prep').value = product.tempoPreparo || '';
+        document.getElementById('prod-badge').value = product.selo || '';
+        document.getElementById('prod-desc').value = product.descricao || '';
+        document.getElementById('prod-active').checked = product.ativo !== false;
+        document.getElementById('prod-featured').checked = Boolean(product.destaque);
+        document.getElementById('prod-control-stock').checked = product.controlarEstoque !== false;
+
+        if (product.imagem && product.imagem.startsWith('data:')) {
+          state.uploadedImage = product.imagem;
+          document.getElementById('prod-img-url').value = '';
+        } else {
+          document.getElementById('prod-img-url').value = product.imagem || '';
+        }
+
+        (product.adicionais || []).forEach(a => addAddonRow(a.nome, a.preco));
+      } else {
+        document.getElementById('product-modal-title').textContent = 'Novo Produto';
+        document.getElementById('prod-id').value = '';
+        document.getElementById('prod-active').checked = true;
+        document.getElementById('prod-control-stock').checked = true;
+        document.getElementById('prod-stock').value = 50;
+      }
+
+      updateProductImagePreview();
+      const modal = document.getElementById('product-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeProductModal() {
+      const modal = document.getElementById('product-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    document.getElementById('open-new-product-btn').addEventListener('click', () => openProductModal());
+    document.getElementById('empty-add-product-btn').addEventListener('click', () => openProductModal());
+    document.getElementById('close-product-modal').addEventListener('click', closeProductModal);
+    document.getElementById('cancel-product-btn').addEventListener('click', closeProductModal);
+
+    document.getElementById('prod-img-file').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        state.uploadedImage = await compressImageFile(file, 720, 0.82);
+        document.getElementById('prod-img-url').value = '';
+        updateProductImagePreview();
+        showToast('Imagem carregada e otimizada!');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      e.target.value = '';
+    });
+
+    document.getElementById('prod-img-url').addEventListener('input', () => {
+      if (document.getElementById('prod-img-url').value.trim()) state.uploadedImage = '';
+      updateProductImagePreview();
+    });
+
+    document.getElementById('prod-img-clear').addEventListener('click', () => {
+      state.uploadedImage = '';
+      document.getElementById('prod-img-url').value = '';
+      updateProductImagePreview();
+    });
+
+    document.getElementById('product-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('prod-id').value;
+      const preco = parseFloat(document.getElementById('prod-price').value) || 0;
+      const promo = parseFloat(document.getElementById('prod-promo').value) || 0;
+      const adicionais = [];
+      document.querySelectorAll('#addons-container .addon-row').forEach(row => {
+        const nome = row.querySelector('.addon-name').value.trim();
+        const p = parseFloat(row.querySelector('.addon-price').value) || 0;
+        if (nome) adicionais.push({ nome, preco: p });
+      });
+
+      const payload = {
+        nome: document.getElementById('prod-name').value.trim(),
+        categoria: document.getElementById('prod-category').value || DEFAULT_CATEGORIES[0],
+        preco,
+        precoPromocional: promo,
+        emPromocao: promo > 0 && promo < preco,
+        unidade: document.getElementById('prod-unit').value.trim(),
+        estoque: parseInt(document.getElementById('prod-stock').value, 10) || 0,
+        sku: document.getElementById('prod-sku').value.trim(),
+        tempoPreparo: document.getElementById('prod-prep').value.trim(),
+        selo: document.getElementById('prod-badge').value.trim(),
+        descricao: document.getElementById('prod-desc').value.trim(),
+        ativo: document.getElementById('prod-active').checked,
+        destaque: document.getElementById('prod-featured').checked,
+        controlarEstoque: document.getElementById('prod-control-stock').checked,
+        imagem: state.uploadedImage || document.getElementById('prod-img-url').value.trim(),
+        adicionais,
+        avaliacao: 4.9,
+        atualizadoEm: Date.now()
+      };
+
+      const btn = document.getElementById('save-product-btn');
+      btn.disabled = true;
+      try {
+        if (id) {
+          await updateDoc(doc(db, 'produtos', id), payload);
+          showToast('Produto atualizado!');
+        } else {
+          payload.criadoEm = Date.now();
+          await addDoc(produtosCol, payload);
+          showToast('Produto cadastrado com sucesso!');
+        }
+        closeProductModal();
+      } catch (err) {
+        showToast('Erro ao salvar produto: ' + err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // ==================== BANNERS / CARROSSEL ====================
+    function updateBannerPreview() {
+      const url = document.getElementById('banner-img-url').value.trim();
+      const src = state.uploadedBannerImage || url;
+      const fit = document.getElementById('banner-fit').value === 'contain' ? 'object-contain bg-white' : 'object-cover';
+      const img = document.getElementById('banner-img-preview');
+      img.className = `w-full h-full ${fit}`;
+      img.src = src || 'https://placehold.co/800x400/F7F7F7/EA1D2C?text=Banner+16:8';
+    }
+
+    function renderBanners() {
+      document.getElementById('tab-count-banners').textContent = state.banners.length;
+      const listEl = document.getElementById('banners-list');
+      const emptyEl = document.getElementById('banners-empty');
+      const sorted = [...state.banners].sort((a, b) => (Number(a.ordem ?? 999) - Number(b.ordem ?? 999)));
+
+      if (!sorted.length) {
+        listEl.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+      }
+      emptyEl.classList.add('hidden');
+
+      listEl.innerHTML = sorted.map(b => `
+        <article class="bg-white rounded-2xl border border-gray-200/80 overflow-hidden flex flex-col ${b.ativo === false ? 'opacity-65' : ''}">
+          <div class="relative aspect-[16/8] bg-gray-100">
+            <img src="${b.imagem || 'https://placehold.co/800x400/F7F7F7/EA1D2C?text=Banner'}" alt="${escapeHtml(b.titulo)}"
+                 class="w-full h-full ${b.ajuste === 'contain' ? 'object-contain bg-white' : 'object-cover'}">
+            <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold bg-black/65 text-white">Ordem #${b.ordem ?? 1}</span>
+            <span class="absolute top-2 right-2 px-2 py-0.5 rounded-md text-[10px] font-bold ${b.ativo !== false ? 'bg-emerald-600 text-white' : 'bg-gray-600 text-white'}">
+              ${b.ativo !== false ? 'Ativo' : 'Oculto'}
+            </span>
+          </div>
+          <div class="p-4 flex-1 flex flex-col justify-between gap-3">
+            <div>
+              <h3 class="text-sm font-bold text-ink truncate">${escapeHtml(b.titulo || 'Banner sem título')}</h3>
+              <p class="text-xs text-muted truncate mt-0.5">${escapeHtml(b.subtitulo || (b.categoria ? 'Abre categoria: ' + b.categoria : 'Sem link de categoria'))}</p>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <button type="button" data-edit-banner="${b.id}" class="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-xs font-bold text-ink">Editar</button>
+              <button type="button" data-del-banner="${b.id}" class="w-8 h-8 rounded-lg hover:bg-red-50 text-ifood flex items-center justify-center">
+                <i class="fa-solid fa-trash-can text-xs"></i>
+              </button>
+            </div>
+          </div>
+        </article>
+      `).join('');
+
+      listEl.querySelectorAll('[data-edit-banner]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const b = state.banners.find(x => x.id === btn.dataset.editBanner);
+          if (b) openBannerModal(b);
+        });
+      });
+
+      listEl.querySelectorAll('[data-del-banner]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          openDeleteModal(btn.dataset.delBanner, 'banner', 'Deseja excluir este banner do carrossel?');
+        });
+      });
+    }
+
+    function openBannerModal(banner = null) {
+      document.getElementById('banner-form').reset();
+      state.uploadedBannerImage = '';
+      if (banner) {
+        document.getElementById('banner-modal-title').textContent = 'Editar Banner';
+        document.getElementById('banner-id').value = banner.id;
+        document.getElementById('banner-title').value = banner.titulo || '';
+        document.getElementById('banner-subtitle').value = banner.subtitulo || '';
+        document.getElementById('banner-category').value = banner.categoria || '';
+        document.getElementById('banner-fit').value = banner.ajuste || 'cover';
+        document.getElementById('banner-order').value = banner.ordem ?? 1;
+        document.getElementById('banner-active').checked = banner.ativo !== false;
+        if (banner.imagem && banner.imagem.startsWith('data:')) {
+          state.uploadedBannerImage = banner.imagem;
+          document.getElementById('banner-img-url').value = '';
+        } else {
+          document.getElementById('banner-img-url').value = banner.imagem || '';
+        }
+      } else {
+        document.getElementById('banner-modal-title').textContent = 'Novo Banner';
+        document.getElementById('banner-id').value = '';
+        document.getElementById('banner-order').value = state.banners.length + 1;
+        document.getElementById('banner-active').checked = true;
+      }
+      updateBannerPreview();
+      const modal = document.getElementById('banner-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeBannerModal() {
+      const modal = document.getElementById('banner-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    document.getElementById('open-new-banner-btn').addEventListener('click', () => openBannerModal());
+    document.getElementById('close-banner-modal').addEventListener('click', closeBannerModal);
+    document.getElementById('cancel-banner-btn').addEventListener('click', closeBannerModal);
+    document.getElementById('banner-fit').addEventListener('change', updateBannerPreview);
+    document.getElementById('banner-img-url').addEventListener('input', () => {
+      if (document.getElementById('banner-img-url').value.trim()) state.uploadedBannerImage = '';
+      updateBannerPreview();
+    });
+    document.getElementById('banner-img-file').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        state.uploadedBannerImage = await compressImageFile(file, 1080, 0.82);
+        document.getElementById('banner-img-url').value = '';
+        updateBannerPreview();
+        showToast('Imagem do banner carregada!');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      e.target.value = '';
+    });
+
+    document.getElementById('banner-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const imagem = state.uploadedBannerImage || document.getElementById('banner-img-url').value.trim();
+      if (!imagem) return showToast('Escolha uma imagem ou cole um link para o banner.', 'error');
+
+      const id = document.getElementById('banner-id').value;
+      const payload = {
+        imagem,
+        titulo: document.getElementById('banner-title').value.trim(),
+        subtitulo: document.getElementById('banner-subtitle').value.trim(),
+        categoria: document.getElementById('banner-category').value,
+        ajuste: document.getElementById('banner-fit').value,
+        ordem: parseInt(document.getElementById('banner-order').value, 10) || 1,
+        ativo: document.getElementById('banner-active').checked,
+        atualizadoEm: Date.now()
+      };
+
+      try {
+        if (id) {
+          await updateDoc(doc(db, 'banners', id), payload);
+          showToast('Banner atualizado!');
+        } else {
+          payload.criadoEm = Date.now();
+          await addDoc(bannersCol, payload);
+          showToast('Banner adicionado ao carrossel!');
+        }
+        closeBannerModal();
+      } catch (err) {
+        showToast('Erro ao salvar banner: ' + err.message, 'error');
+      }
+    });
+
+    document.getElementById('save-carousel-cfg-btn').addEventListener('click', async () => {
+      const autoplay = document.getElementById('cfg-carousel-autoplay').checked;
+      const interval = Math.max(2, Math.min(15, parseInt(document.getElementById('cfg-carousel-interval').value, 10) || 4));
+      try {
+        await setDoc(lojaDoc, { carouselAutoplay: autoplay, carouselInterval: interval }, { merge: true });
+        showToast('Configuração do carrossel salva!');
+      } catch (err) {
+        showToast('Erro ao salvar: ' + err.message, 'error');
+      }
+    });
+
+    // ==================== CONFIGURAÇÕES DA LOJA & INFINITEPAY ====================
+    function updateStorePhotoPreview() {
+      const url = document.getElementById('cfg-photo-url').value.trim();
+      const src = state.uploadedStorePhoto || url;
+      document.getElementById('cfg-photo-prev').src = src || 'https://placehold.co/160x160/EA1D2C/FFFFFF?text=Bar';
+      document.getElementById('cfg-photo-clear').classList.toggle('hidden', !src);
+    }
+
+    document.getElementById('cfg-photo-file').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        state.uploadedStorePhoto = await compressImageFile(file, 720, 0.84);
+        document.getElementById('cfg-photo-url').value = '';
+        updateStorePhotoPreview();
+        showToast('Foto da loja carregada e otimizada!');
+      } catch (err) {
+        showToast(err.message || 'Erro ao carregar foto da loja.', 'error');
+      }
+      e.target.value = '';
+    });
+
+    document.getElementById('cfg-photo-url').addEventListener('input', () => {
+      if (document.getElementById('cfg-photo-url').value.trim()) state.uploadedStorePhoto = '';
+      updateStorePhotoPreview();
+    });
+
+    document.getElementById('cfg-photo-clear').addEventListener('click', () => {
+      state.uploadedStorePhoto = '';
+      document.getElementById('cfg-photo-url').value = '';
+      updateStorePhotoPreview();
+    });
+
+    document.getElementById('cfg-gps-btn').addEventListener('click', () => {
+      if (!navigator.geolocation) {
+        showToast('Este navegador não suporta GPS.', 'error');
+        return;
+      }
+      const btn = document.getElementById('cfg-gps-btn');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Capturando GPS...</span>';
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          document.getElementById('cfg-lat').value = pos.coords.latitude.toFixed(6);
+          document.getElementById('cfg-lng').value = pos.coords.longitude.toFixed(6);
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i><span>Capturar localização GPS atual da loja</span>';
+          showToast('Coordenadas GPS da loja capturadas!');
+        },
+        (err) => {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i><span>Capturar localização GPS atual da loja</span>';
+          showToast('Não foi possível obter o GPS (' + (err.message || 'permissão negada') + ').', 'error');
+        },
+        { enableHighAccuracy: true, timeout: 12000 }
+      );
+    });
+
+    document.getElementById('cfg-maps-test').addEventListener('click', () => {
+      const lat = document.getElementById('cfg-lat').value.trim().replace(',', '.');
+      const lng = document.getElementById('cfg-lng').value.trim().replace(',', '.');
+      const addr = document.getElementById('cfg-address').value.trim();
+      const q = (lat && lng) ? `${lat},${lng}` : addr;
+      if (!q) return showToast('Informe o endereço ou as coordenadas GPS primeiro.', 'error');
+      window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, '_blank', 'noopener');
+    });
+
+    function switchSettingsTab(tabName) {
+      const isLoja = tabName === 'loja';
+      document.getElementById('cfg-panel-loja').classList.toggle('hidden', !isLoja);
+      document.getElementById('cfg-panel-pagamento').classList.toggle('hidden', isLoja);
+
+      document.getElementById('cfg-tab-loja').className = isLoja
+        ? 'px-4 py-2 rounded-t-lg text-xs font-bold border-b-2 border-ifood text-ifood bg-white'
+        : 'px-4 py-2 rounded-t-lg text-xs font-semibold border-b-2 border-transparent text-muted hover:text-ink';
+      document.getElementById('cfg-tab-pagamento').className = !isLoja
+        ? 'px-4 py-2 rounded-t-lg text-xs font-bold border-b-2 border-emerald-600 text-emerald-700 bg-white'
+        : 'px-4 py-2 rounded-t-lg text-xs font-semibold border-b-2 border-transparent text-muted hover:text-ink';
+    }
+
+    document.getElementById('cfg-tab-loja').addEventListener('click', () => switchSettingsTab('loja'));
+    document.getElementById('cfg-tab-pagamento').addEventListener('click', () => switchSettingsTab('pagamento'));
+
+    function getSelectedPaymentMode() {
+      return document.querySelector('input[name="cfg-pay-mode"]:checked')?.value || 'infinitepay';
+    }
+
+    function updatePaymentModeUI() {
+      const mode = getSelectedPaymentMode();
+      document.getElementById('cfg-infinitepay-section').classList.toggle('hidden', mode === 'manual');
+      document.getElementById('cfg-manual-section').classList.toggle('hidden', mode === 'infinitepay');
+    }
+
+    document.querySelectorAll('input[name="cfg-pay-mode"]').forEach(r => {
+      r.addEventListener('change', updatePaymentModeUI);
+    });
+
+    document.getElementById('test-worker-btn').addEventListener('click', async () => {
+      const rawUrl = document.getElementById('cfg-worker-url').value.trim().replace(/\/$/, '');
+      const statusEl = document.getElementById('worker-test-status');
+      if (!rawUrl) {
+        showToast('Cole a URL do seu Cloudflare Worker primeiro.', 'error');
+        return;
+      }
+      statusEl.className = 'text-[11px] font-semibold mt-1.5 text-amber-700';
+      statusEl.textContent = 'Testando conexão com o servidor...';
+      try {
+        const res = await fetch(`${rawUrl}/api/health`);
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          statusEl.className = 'text-[11px] font-bold mt-1.5 text-emerald-700';
+          statusEl.textContent = '✓ Servidor online e pronto para receber pagamentos InfinitePay!';
+          showToast('Conexão com Cloudflare Worker confirmada!');
+        } else {
+          throw new Error(`HTTP ${res.status}`);
+        }
+      } catch (err) {
+        statusEl.className = 'text-[11px] font-bold mt-1.5 text-ifood';
+        statusEl.textContent = '✗ Não foi possível conectar ao Worker. Confira a URL e se clicou em Deploy.';
+        showToast('Falha ao testar Worker: ' + err.message, 'error');
+      }
+    });
+
+    function toggleSettings(open, initialTab = 'loja') {
+      const m = document.getElementById('settings-modal');
+      if (open) {
+        switchSettingsTab(initialTab);
+        updatePaymentModeUI();
+        updateStorePhotoPreview();
+      }
+      m.classList.toggle('hidden', !open);
+      m.classList.toggle('flex', open);
+    }
+
+    document.getElementById('open-settings-btn').addEventListener('click', () => toggleSettings(true, 'loja'));
+    document.getElementById('open-payment-settings-btn').addEventListener('click', () => toggleSettings(true, 'pagamento'));
+    document.getElementById('close-settings-btn').addEventListener('click', () => toggleSettings(false));
+    document.getElementById('cancel-settings-btn').addEventListener('click', () => toggleSettings(false));
+
+    document.getElementById('settings-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const paymentMode = getSelectedPaymentMode();
+      const infinitepayHandle = document.getElementById('cfg-ip-handle').value.trim().replace(/^\$/, '');
+      const workerUrl = document.getElementById('cfg-worker-url').value.trim().replace(/\/$/, '');
+
+      if ((paymentMode === 'infinitepay' || paymentMode === 'both') && !workerUrl) {
+        switchSettingsTab('pagamento');
+        showToast('Informe a URL do Cloudflare Worker para ativar a InfinitePay.', 'error');
+        document.getElementById('cfg-worker-url').focus();
+        return;
+      }
+
+      const latRaw = parseFloat(document.getElementById('cfg-lat').value.trim().replace(',', '.'));
+      const lngRaw = parseFloat(document.getElementById('cfg-lng').value.trim().replace(',', '.'));
+      const storePhoto = state.uploadedStorePhoto || document.getElementById('cfg-photo-url').value.trim();
+
+      const btn = document.getElementById('save-settings-btn');
+      btn.disabled = true;
+
+      try {
+        await setDoc(lojaDoc, {
+          name: document.getElementById('cfg-name').value.trim() || 'Praia do Borracha',
+          photoUrl: storePhoto,
+          address: document.getElementById('cfg-address').value.trim(),
+          lat: Number.isFinite(latRaw) ? latRaw : null,
+          lng: Number.isFinite(lngRaw) ? lngRaw : null,
+          whatsapp: document.getElementById('cfg-whatsapp').value.trim(),
+          deliveryFee: parseFloat(document.getElementById('cfg-fee').value) || 0,
+          minOrder: parseFloat(document.getElementById('cfg-min').value) || 0,
+          isOpen: document.getElementById('cfg-open').checked,
+          paymentMode,
+          infinitepayEnabled: paymentMode === 'infinitepay' || paymentMode === 'both',
+          infinitepayHandle,
+          workerUrl,
+          infinitepayMethods: {
+            pix: document.getElementById('cfg-ip-pix').checked,
+            card: document.getElementById('cfg-ip-card').checked
+          },
+          pixKey: document.getElementById('cfg-pix').value.trim(),
+          manualMethods: {
+            pix: document.getElementById('cfg-accept-pix').checked,
+            card: document.getElementById('cfg-accept-card').checked,
+            cash: document.getElementById('cfg-accept-cash').checked
+          },
+          atualizadoEm: Date.now()
+        }, { merge: true });
+        toggleSettings(false);
+        showToast('Configurações da loja e pagamento salvas!');
+      } catch (err) {
+        showToast('Erro ao salvar configurações: ' + err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // ==================== GESTOR DE PEDIDOS ====================
+    function renderOrders() {
+      const orders = [...state.orders].sort((a, b) => (b.criadoEm || 0) - (a.criadoEm || 0));
+      const countNew = orders.filter(o => o.orderStatus === 'novo').length;
+      const countPrep = orders.filter(o => o.orderStatus === 'aceito' || o.orderStatus === 'pronto').length;
+      const countDone = orders.filter(o => o.orderStatus === 'entregue').length;
+      const revenue = orders
+        .filter(o => o.orderStatus !== 'cancelado' && o.orderStatus !== 'aguardando_pagamento')
+        .reduce((sum, o) => sum + Number(o.total != null ? o.total : (o.totalCents || 0) / 100), 0);
+
+      document.getElementById('ord-kpi-new').textContent = countNew;
+      document.getElementById('ord-kpi-prep').textContent = countPrep;
+      document.getElementById('ord-kpi-done').textContent = countDone;
+      document.getElementById('ord-kpi-rev').textContent = formatBRL(revenue);
+
+      const badge = document.getElementById('tab-badge-pedidos');
+      badge.textContent = countNew;
+      badge.classList.toggle('hidden', countNew === 0);
+
+      const q = document.getElementById('order-search-input').value.trim().toLowerCase();
+      const filtered = orders.filter(o => {
+        if (state.orderFilter !== 'all' && o.orderStatus !== state.orderFilter) return false;
+        if (q) {
+          const hay = `${o.orderNsu || o.id} ${o.customerName || ''} ${o.customerPhone || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const listEl = document.getElementById('orders-list');
+      const emptyEl = document.getElementById('orders-empty');
+
+      if (!filtered.length) {
+        listEl.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+      }
+      emptyEl.classList.add('hidden');
+
+      const statusConfig = {
+        aguardando_pagamento: { label: 'Aguardando Pgto InfinitePay', cls: 'bg-amber-50 text-amber-800 border-amber-200', border: 'border-amber-200' },
+        novo: { label: 'Novo Pedido', cls: 'bg-red-50 text-ifood border-red-200', border: 'border-ifood/50 ring-1 ring-ifood/15' },
+        aceito: { label: 'Aceito • Em Preparo', cls: 'bg-amber-50 text-amber-700 border-amber-200', border: 'border-amber-200' },
+        pronto: { label: 'Pronto / Saiu p/ Entrega', cls: 'bg-blue-50 text-blue-700 border-blue-200', border: 'border-blue-200' },
+        entregue: { label: 'Concluído / Entregue', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', border: 'border-gray-200' },
+        cancelado: { label: 'Cancelado', cls: 'bg-gray-100 text-gray-600 border-gray-200', border: 'border-gray-200 opacity-75' }
+      };
+
+      listEl.innerHTML = filtered.map(o => {
+        const st = statusConfig[o.orderStatus] || statusConfig.novo;
+        const isDelivery = o.orderMode !== 'pickup';
+        const deliveryObj = o.deliveryAddress && typeof o.deliveryAddress === 'object' ? o.deliveryAddress : (o.delivery || null);
+        const deliveryType = o.deliveryType || deliveryObj?.type || (isDelivery ? 'home' : 'pickup');
+        const isCurrentGps = isDelivery && deliveryType === 'current_gps';
+
+        const addrText = isDelivery
+          ? (deliveryObj
+              ? `${deliveryObj.street || ''}${deliveryObj.number ? ', Nº ' + deliveryObj.number : ''}${deliveryObj.district ? ' — ' + deliveryObj.district : ''}`
+              : (typeof o.deliveryAddress === 'string' && o.deliveryAddress ? o.deliveryAddress : 'Endereço não informado'))
+          : 'Retirar na loja (Balcão)';
+
+        const addrRef = isDelivery ? (deliveryObj?.reference || '') : '';
+        const mapsUrl = isDelivery
+          ? (deliveryObj?.mapsUrl || (deliveryObj?.lat != null && deliveryObj?.lng != null ? `https://maps.google.com/?q=${deliveryObj.lat},${deliveryObj.lng}` : ''))
+          : '';
+
+        const totalVal = o.total != null ? Number(o.total) : Number(o.totalCents || 0) / 100;
+        const cleanPhone = String(o.customerPhone || '').replace(/\D/g, '');
+        const waStatusMsg = `Olá ${o.customerName || 'cliente'}! Sobre seu pedido ${o.orderNsu || o.id} na ${state.storeName}: `;
+
+        const captureLabel = o.captureMethod === 'pix'
+          ? 'PIX InfinitePay'
+          : (o.captureMethod === 'credit_card' ? 'Cartão InfinitePay' : (o.paymentMethod || 'InfinitePay'));
+
+        const payBadge = o.paymentStatus === 'pago'
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold"><i class="fa-solid fa-check"></i> Pago (${escapeHtml(captureLabel)})</span>`
+          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold"><i class="fa-regular fa-clock text-amber-600"></i> ${escapeHtml(o.paymentMethod || 'InfinitePay')} (Pendente)${o.changeFor ? ` • Troco p/ ${escapeHtml(o.changeFor)}` : ''}</span>`;
+
+        const items = Array.isArray(o.items) ? o.items : [];
+        const itemsHtml = items.map(it => {
+          const addons = Array.isArray(it.adicionais) && it.adicionais.length
+            ? `<div class="text-[11px] text-muted pl-4">+ ${it.adicionais.map(a => escapeHtml(a.nome)).join(', ')}</div>`
+            : '';
+          const obs = it.obs ? `<div class="text-[11px] text-amber-700 pl-4">Obs: ${escapeHtml(it.obs)}</div>` : '';
+          const lineTotal = Number(it.unitPrice || 0) * Number(it.qty || 1);
+          return `
+            <div class="text-xs">
+              <div class="flex justify-between gap-2">
+                <span class="font-semibold text-ink">${it.qty || 1}x ${escapeHtml(it.nome)}</span>
+                <span class="font-bold text-ink shrink-0">${formatBRL(lineTotal)}</span>
+              </div>
+              ${addons}${obs}
+            </div>
+          `;
+        }).join('');
+
+        let actionButtons = '';
+        if (o.orderStatus === 'aguardando_pagamento') {
+          actionButtons = `
+            <div class="w-full text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-center gap-2">
+              <i class="fa-solid fa-hourglass-half text-amber-600 shrink-0"></i>
+              <span>Aguardando a InfinitePay confirmar que o dinheiro caiu na conta. Assim que cair, o pedido entra em <strong>Novos</strong> sozinho.</span>
+            </div>
+            <button type="button" data-ord-cancel="${o.id}"
+                    class="w-full py-2 px-3 rounded-lg border border-red-200 hover:bg-red-50 text-ifood text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors">
+              <i class="fa-solid fa-xmark"></i> Cancelar pedido pendente
+            </button>
+          `;
+        } else if (o.orderStatus === 'novo') {
+          actionButtons = `
+            <button type="button" data-ord-status="${o.id}" data-next="aceito"
+                    class="flex-1 py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors">
+              <i class="fa-solid fa-check"></i> Aceitar Pedido
+            </button>
+            <button type="button" data-ord-cancel="${o.id}"
+                    class="py-2.5 px-3.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-ifood text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors">
+              <i class="fa-solid fa-xmark"></i> Cancelar
+            </button>
+          `;
+        } else if (o.orderStatus === 'aceito') {
+          actionButtons = `
+            <button type="button" data-ord-status="${o.id}" data-next="pronto"
+                    class="flex-1 py-2.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors">
+              <i class="fa-solid ${isDelivery ? 'fa-motorcycle' : 'fa-bag-shopping'}"></i>
+              ${isDelivery ? 'Saiu para Entrega' : 'Pronto p/ Retirada'}
+            </button>
+            <button type="button" data-ord-cancel="${o.id}"
+                    class="py-2.5 px-3.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-ifood text-xs font-bold">
+              Cancelar
+            </button>
+          `;
+        } else if (o.orderStatus === 'pronto') {
+          actionButtons = `
+            <button type="button" data-ord-status="${o.id}" data-next="entregue"
+                    class="flex-1 py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors">
+              <i class="fa-solid fa-check-double"></i> Marcar como Entregue
+            </button>
+          `;
+        } else if (o.orderStatus === 'cancelado' && o.motivoCancelamento) {
+          actionButtons = `<p class="text-[11px] text-ifood font-medium">Motivo: ${escapeHtml(o.motivoCancelamento)}</p>`;
+        }
+
+        return `
+          <article class="bg-white rounded-2xl border ${st.border} p-4 flex flex-col justify-between gap-3.5 shadow-2xs">
+            <div class="space-y-3">
+              <!-- Topo do Card -->
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="font-mono text-sm font-extrabold text-ink">${escapeHtml(o.orderNsu || o.id)}</span>
+                    <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${st.cls}">${st.label}</span>
+                  </div>
+                  <p class="text-[11px] text-muted mt-0.5">${formatDate(o.criadoEm)}</p>
+                </div>
+
+                <span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg ${
+                  !isDelivery ? 'bg-emerald-50 text-emerald-700' : (isCurrentGps ? 'bg-blue-50 text-blue-700' : 'bg-red-50 text-ifood')
+                } shrink-0">
+                  <i class="fa-solid ${!isDelivery ? 'fa-store' : (isCurrentGps ? 'fa-location-crosshairs' : 'fa-house')}"></i>
+                  ${!isDelivery ? 'Retirar na loja' : (isCurrentGps ? 'GPS Atual' : 'Casa do Cliente')}
+                </span>
+              </div>
+
+              <!-- Dados do Cliente -->
+              <div class="bg-gray-50 rounded-xl p-3 space-y-1.5 text-xs">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold text-ink"><i class="fa-regular fa-user text-muted mr-1.5"></i>${escapeHtml(o.customerName || 'Cliente')}</span>
+                  ${cleanPhone ? `
+                    <a href="https://wa.me/${cleanPhone.length <= 11 ? '55' + cleanPhone : cleanPhone}?text=${encodeURIComponent(waStatusMsg)}"
+                       target="_blank" rel="noopener"
+                       class="text-[11px] font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1">
+                      <i class="fa-brands fa-whatsapp"></i> ${escapeHtml(o.customerPhone)}
+                    </a>
+                  ` : ''}
+                </div>
+                <p class="text-[11px] text-muted"><i class="fa-solid fa-location-dot text-ifood mr-1.5"></i>${escapeHtml(addrText)}</p>
+                ${addrRef ? `<p class="text-[11px] text-amber-800"><i class="fa-regular fa-flag mr-1.5"></i>Ref: ${escapeHtml(addrRef)}</p>` : ''}
+                ${mapsUrl ? `
+                  <div class="pt-0.5">
+                    <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener"
+                       class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition-colors">
+                      <i class="fa-solid fa-diamond-turn-right"></i> Abrir rota no GPS (Maps)
+                    </a>
+                  </div>
+                ` : ''}
+                <div class="pt-1 flex flex-wrap items-center gap-2">
+                  ${payBadge}
+                  ${o.receiptUrl ? `<a href="${escapeHtml(o.receiptUrl)}" target="_blank" rel="noopener" class="text-[11px] text-blue-600 hover:underline font-semibold">Ver comprovante</a>` : ''}
+                </div>
+              </div>
+
+              <!-- Itens do Pedido -->
+              <div class="space-y-1.5 px-1">
+                ${itemsHtml || '<p class="text-xs text-muted">Sem itens detalhados.</p>'}
+              </div>
+
+              <!-- Total -->
+              <div class="pt-2 border-t border-gray-100 flex items-center justify-between text-sm">
+                <span class="text-xs text-muted">Total do Pedido</span>
+                <span class="font-extrabold text-ink">${formatBRL(totalVal)}</span>
+              </div>
+            </div>
+
+            ${actionButtons ? `<div class="flex flex-wrap gap-2 pt-1">${actionButtons}</div>` : ''}
+          </article>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-ord-status]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.ordStatus;
+          const next = btn.dataset.next;
+          try {
+            await updateDoc(doc(db, 'pedidos', id), { orderStatus: next, atualizadoEm: Date.now() });
+            showToast(`Pedido atualizado para "${next}"!`);
+          } catch (err) {
+            showToast('Erro ao atualizar pedido: ' + err.message, 'error');
+          }
+        });
+      });
+
+      listEl.querySelectorAll('[data-ord-cancel]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.pendingCancelOrderId = btn.dataset.ordCancel;
+          document.getElementById('cancel-order-reason').value = '';
+          const m = document.getElementById('cancel-order-modal');
+          m.classList.remove('hidden');
+          m.classList.add('flex');
+        });
+      });
+    }
+
+    document.querySelectorAll('.ord-filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.orderFilter = btn.dataset.ordFilter;
+        document.querySelectorAll('.ord-filter-btn').forEach(b => {
+          const active = b.dataset.ordFilter === state.orderFilter;
+          b.className = `ord-filter-btn px-3 py-2 rounded-lg text-xs transition-colors ${
+            active ? 'font-bold bg-ifood text-white' : 'font-semibold bg-gray-100 text-muted hover:text-ink'
+          }`;
+        });
+        renderOrders();
+      });
+    });
+
+    document.getElementById('order-search-input').addEventListener('input', renderOrders);
+
+    document.getElementById('toggle-sound-btn').addEventListener('click', () => {
+      state.soundEnabled = !state.soundEnabled;
+      const btn = document.getElementById('toggle-sound-btn');
+      btn.className = state.soundEnabled
+        ? 'h-9 px-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 shrink-0'
+        : 'h-9 px-3 rounded-lg border border-gray-200 bg-gray-100 text-muted text-xs font-bold inline-flex items-center gap-1.5 shrink-0';
+      btn.innerHTML = state.soundEnabled
+        ? '<i class="fa-solid fa-volume-high"></i><span class="hidden sm:inline">Som ON</span>'
+        : '<i class="fa-solid fa-volume-xmark"></i><span class="hidden sm:inline">Som OFF</span>';
+    });
+
+    document.getElementById('close-cancel-order-btn').addEventListener('click', () => {
+      const m = document.getElementById('cancel-order-modal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    });
+
+    document.getElementById('confirm-cancel-order-btn').addEventListener('click', async () => {
+      if (!state.pendingCancelOrderId) return;
+      const reason = document.getElementById('cancel-order-reason').value.trim();
+      try {
+        await updateDoc(doc(db, 'pedidos', state.pendingCancelOrderId), {
+          orderStatus: 'cancelado',
+          motivoCancelamento: reason,
+          atualizadoEm: Date.now()
+        });
+        showToast('Pedido cancelado.');
+      } catch (err) {
+        showToast('Erro ao cancelar: ' + err.message, 'error');
+      }
+      state.pendingCancelOrderId = null;
+      const m = document.getElementById('cancel-order-modal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    });
+
+    // ==================== MODAL DE EXCLUSÃO ====================
+    function openDeleteModal(id, type, message) {
+      state.pendingDeleteId = id;
+      state.pendingDeleteType = type;
+      document.getElementById('delete-modal-msg').textContent = message;
+      const m = document.getElementById('delete-modal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
+
+    function closeDeleteModal() {
+      const m = document.getElementById('delete-modal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+      state.pendingDeleteId = null;
+    }
+
+    document.getElementById('cancel-delete-btn').addEventListener('click', closeDeleteModal);
+    document.getElementById('confirm-delete-btn').addEventListener('click', async () => {
+      if (!state.pendingDeleteId) return;
+      const colName = state.pendingDeleteType === 'banner' ? 'banners' : 'produtos';
+      try {
+        await deleteDoc(doc(db, colName, state.pendingDeleteId));
+        showToast(state.pendingDeleteType === 'banner' ? 'Banner excluído!' : 'Produto excluído!');
+      } catch (err) {
+        showToast('Erro ao excluir: ' + err.message, 'error');
+      }
+      closeDeleteModal();
+    });
+
+    // ==================== LISTENERS EM TEMPO REAL (FIREBASE) ====================
+    onSnapshot(produtosCol, (snap) => {
+      state.products = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      document.getElementById('conn-dot').className = 'w-2 h-2 rounded-full bg-emerald-500';
+      document.getElementById('conn-text').textContent = 'Sincronizado em tempo real';
+      renderProducts();
+      renderCategoriesManager();
+    }, (err) => {
+      document.getElementById('conn-dot').className = 'w-2 h-2 rounded-full bg-red-500';
+      document.getElementById('conn-text').textContent = 'Erro de conexão';
+      console.error('Erro produtos:', err);
+    });
+
+    onSnapshot(pedidosCol, (snap) => {
+      const nextOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      if (state.ordersInitialized) {
+        const hasNewActive = nextOrders.some(o => !state.knownOrderIds.has(o.id) && o.orderStatus === 'novo');
+        if (hasNewActive) {
+          playNewOrderSound();
+          showToast('Novo pedido recebido!');
+        }
+      }
+      state.knownOrderIds = new Set(nextOrders.map(o => o.id));
+      state.ordersInitialized = true;
+      state.orders = nextOrders;
+      renderOrders();
+    }, (err) => console.warn('Erro pedidos:', err.message));
+
+    onSnapshot(bannersCol, (snap) => {
+      state.banners = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderBanners();
+    }, (err) => console.warn('Erro banners:', err.message));
+
+    onSnapshot(lojaDoc, (snap) => {
+      if (!snap.exists()) return;
+      const d = snap.data();
+      state.storeName = d.name || 'Praia do Borracha';
+      document.getElementById('header-store-name').textContent = state.storeName;
+
+      const headerImg = document.getElementById('header-store-img');
+      const headerIcon = document.getElementById('header-store-icon');
+      if (d.photoUrl) {
+        headerImg.src = d.photoUrl;
+        headerImg.classList.remove('hidden');
+        headerIcon.classList.add('hidden');
+      } else {
+        headerImg.classList.add('hidden');
+        headerIcon.classList.remove('hidden');
+      }
+
+      if (Array.isArray(d.customCategories)) state.categories = d.customCategories;
+      if (d.categoryMeta && typeof d.categoryMeta === 'object') state.categoryMeta = d.categoryMeta;
+      renderCategorySelects();
+
+      document.getElementById('cfg-name').value = state.storeName;
+      if (d.photoUrl && d.photoUrl.startsWith('data:')) {
+        state.uploadedStorePhoto = d.photoUrl;
+        document.getElementById('cfg-photo-url').value = '';
+      } else {
+        state.uploadedStorePhoto = '';
+        document.getElementById('cfg-photo-url').value = d.photoUrl || '';
+      }
+      updateStorePhotoPreview();
+
+      document.getElementById('cfg-address').value = d.address || '';
+      document.getElementById('cfg-lat').value = d.lat != null ? String(d.lat) : '';
+      document.getElementById('cfg-lng').value = d.lng != null ? String(d.lng) : '';
+      document.getElementById('cfg-whatsapp').value = d.whatsapp || '';
+      document.getElementById('cfg-fee').value = d.deliveryFee ?? 0;
+      document.getElementById('cfg-min').value = d.minOrder ?? 0;
+      document.getElementById('cfg-pix').value = d.pixKey || '';
+      document.getElementById('cfg-open').checked = d.isOpen !== false;
+      document.getElementById('cfg-carousel-autoplay').checked = d.carouselAutoplay !== false;
+      document.getElementById('cfg-carousel-interval').value = String(d.carouselInterval || 4);
+
+      const mode = d.paymentMode || (d.infinitepayEnabled ? 'infinitepay' : 'manual');
+      const radio = document.querySelector(`input[name="cfg-pay-mode"][value="${mode}"]`);
+      if (radio) radio.checked = true;
+      document.getElementById('cfg-ip-handle').value = (d.infinitepayHandle || '').replace(/^\$/, '');
+      document.getElementById('cfg-worker-url').value = d.workerUrl || '';
+      document.getElementById('cfg-ip-pix').checked = d.infinitepayMethods?.pix !== false;
+      document.getElementById('cfg-ip-card').checked = d.infinitepayMethods?.card !== false;
+      document.getElementById('cfg-accept-pix').checked = d.manualMethods?.pix !== false;
+      document.getElementById('cfg-accept-card').checked = d.manualMethods?.card !== false;
+      document.getElementById('cfg-accept-cash').checked = d.manualMethods?.cash !== false;
+      updatePaymentModeUI();
+    }, (err) => console.warn('Erro config/loja:', err.message));
+
+    renderCategorySelects();
+    updatePaymentModeUI();
+    updateBannerPreview();
+    updateStorePhotoPreview();
+  </script>
+</body>
+</html>
