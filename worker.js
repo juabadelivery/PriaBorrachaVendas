@@ -65,6 +65,12 @@ export default {
         return await handleAndroidReturn(request, env);
       }
 
+      // 6. Link clicável para o WhatsApp que abre direto o App do Entregador na rota do pedido
+      if (url.pathname.startsWith('/entrega/') && request.method === 'GET') {
+        const orderId = decodeURIComponent(url.pathname.replace('/entrega/', '')).trim();
+        return handleDriverDeepLinkRedirect(orderId);
+      }
+
       return jsonResponse({ error: 'Rota não encontrada.' }, 404, corsHeaders);
     } catch (err) {
       console.error('Erro interno no Worker:', err);
@@ -492,6 +498,56 @@ async function handleAndroidReturn(request, env) {
   </div>
   <script>
     window.location.href = ${JSON.stringify(appDeepLink)};
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  });
+}
+
+// ============================================================================
+// ROTA 5: LINK CLICÁVEL DO WHATSAPP -> ABRE O APP DO ENTREGADOR NA ROTA
+// ============================================================================
+function handleDriverDeepLinkRedirect(orderId) {
+  const safeOrderId = String(orderId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  const encodedId = encodeURIComponent(safeOrderId);
+  const customSchemeUrl = `praiadoborrachaentregador://entrega?pedido=${encodedId}`;
+  const androidIntentUrl = `intent://entrega?pedido=${encodedId}#Intent;scheme=praiadoborrachaentregador;package=com.praiadoborracha.entregador;end`;
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Entrega ${safeOrderId} — Praia do Borracha</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F7F7F8; color: #2E2E2E; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
+    .card { background: #FFF; border-radius: 22px; padding: 28px 22px; max-width: 390px; width: 100%; text-align: center; box-shadow: 0 12px 32px rgba(0,0,0,0.08); }
+    .icon { width: 68px; height: 68px; border-radius: 20px; margin: 0 auto 14px; display: flex; align-items: center; justify-content: center; font-size: 34px; background: #FEF2F2; }
+    .code { display: inline-block; font-family: monospace; font-weight: 800; font-size: 13px; background: #F3F4F6; color: #2E2E2E; padding: 6px 12px; border-radius: 8px; margin-bottom: 12px; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { font-size: 13px; color: #717171; line-height: 1.5; margin: 0 0 22px; }
+    a.btn { display: block; background: #EA1D2C; color: #FFF; text-decoration: none; font-weight: 800; padding: 15px 18px; border-radius: 14px; font-size: 15px; margin-bottom: 10px; }
+    a.btn-sec { display: block; background: #16A34A; color: #FFF; text-decoration: none; font-weight: 700; padding: 12px 18px; border-radius: 12px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">🛵</div>
+    <div class="code">${safeOrderId || 'ENTREGA'}</div>
+    <h1>Abrindo App do Entregador</h1>
+    <p>Carregando a rota até o cliente e o rastreamento GPS ao vivo do Praia do Borracha.</p>
+    <a class="btn" href="${androidIntentUrl}">Abrir no App do Entregador</a>
+    <a class="btn-sec" href="${customSchemeUrl}">Abrir link alternativo</a>
+  </div>
+  <script>
+    window.location.href = ${JSON.stringify(androidIntentUrl)};
+    setTimeout(function() {
+      window.location.href = ${JSON.stringify(customSchemeUrl)};
+    }, 800);
   </script>
 </body>
 </html>`;
