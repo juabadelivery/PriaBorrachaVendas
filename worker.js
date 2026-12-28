@@ -11,7 +11,7 @@
  * 3. O Worker recalcula preço, promoção, adicionais e frete em centavos no
  *    servidor, ignorando qualquer manipulação feita no cliente.
  * 4. O Worker gera o link oficial na API do Checkout Integrado da InfinitePay
- *    (com single_payment e validade de 30 min) usando sua API Key secreta.
+ *    (com single_payment e validade sincronizada com o tempo limite da loja) usando sua API Key secreta.
  * 5. No retorno ou webhook, o Worker SEMPRE confirma na InfinitePay via
  *    POST /payment_check antes de marcar o pedido como pago e liberar para o bar.
  *
@@ -255,6 +255,12 @@ async function handleCreateCheckout(request, env, corsHeaders) {
   // Monta payload oficial do Checkout Integrado InfinitePay
   const formattedPhone = formatBrazilPhoneE164(body.customer?.phone);
   const customerEmail = String(body.customer?.email || '').trim();
+  const rawTimeout = Number.parseInt(storeConfig.paymentTimeoutMinutes, 10);
+  const paymentTimeoutMinutes = Number.isInteger(rawTimeout)
+    ? Math.max(1, Math.min(120, rawTimeout))
+    : 15;
+  const nowMs = Date.now();
+  const paymentExpiresAtMs = nowMs + paymentTimeoutMinutes * 60 * 1000;
 
   const infinitePayload = {
     items: infinitePayItems,
@@ -274,8 +280,8 @@ async function handleCreateCheckout(request, env, corsHeaders) {
     // Opções extras de segurança (exigem API Key):
     // - single_payment: impede pagamento duplicado no mesmo link
     // - require_delivery_address: false -> dispensa formulário de endereço na InfinitePay (já coletado via GPS no app)
-    // - valid_until: expiração de 30 minutos
-    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    // - valid_until: expira exatamente no tempo limite configurado em config/loja (padrão 15 min)
+    const expiresAt = new Date(paymentExpiresAtMs).toISOString();
     infinitePayload.options = {
       single_payment: true,
       require_delivery_address: false,
@@ -335,8 +341,10 @@ async function handleCreateCheckout(request, env, corsHeaders) {
       deliveryCents,
       totalCents,
       checkoutUrl: ipData.url,
-      criadoEm: Date.now(),
-      atualizadoEm: Date.now()
+      paymentTimeoutMinutes,
+      paymentExpiresAt: paymentExpiresAtMs,
+      criadoEm: nowMs,
+      atualizadoEm: nowMs
     },
     accessToken
   );
@@ -348,7 +356,9 @@ async function handleCreateCheckout(request, env, corsHeaders) {
       checkoutUrl: ipData.url,
       subtotalCents,
       deliveryCents,
-      totalCents
+      totalCents,
+      paymentTimeoutMinutes,
+      paymentExpiresAt: paymentExpiresAtMs
     },
     200,
     corsHeaders
@@ -606,9 +616,13 @@ async function markOrderAsPaid(env, orderNsu, info) {
   }
 
   // Só promove o pedido para a fila "novo" do bar após o dinheiro cair na conta
-  const nextOrderStatus = (!existing || !existing.orderStatus || existing.orderStatus === 'aguardando_pagamento')
-    ? 'novo'
-    : existing.orderStatus;
+  // (também recupera automaticamente caso o cliente tenha pago no último segundo antes do cancelamento automático)
+  const shouldPromoteToNew =
+    !existing ||
+    !existing.orderStatus ||
+    existing.orderStatus === 'aguardando_pagamento' ||
+    (existing.orderStatus === 'cancelado' && existing.canceladoAutomaticamente === true);
+  const nextOrderStatus = shouldPromoteToNew ? 'novo' : existing.orderStatus;
 
   await patchFirestoreDoc(
     projectId,
@@ -617,6 +631,9 @@ async function markOrderAsPaid(env, orderNsu, info) {
       status: 'paid',
       paymentStatus: 'pago',
       orderStatus: nextOrderStatus,
+      ...(existing?.canceladoAutomaticamente === true
+        ? { canceladoAutomaticamente: false, motivoCancelamento: '' }
+        : {}),
       slug: info.slug,
       transactionNsu: info.transactionNsu,
       captureMethod: info.captureMethod,
