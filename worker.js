@@ -247,6 +247,9 @@ async function handleCreateCheckout(request, env, corsHeaders) {
     : `${siteUrl}/?pagamento=retorno`;
 
   // Monta payload oficial do Checkout Integrado InfinitePay
+  const formattedPhone = formatBrazilPhoneE164(body.customer?.phone);
+  const customerEmail = String(body.customer?.email || '').trim();
+
   const infinitePayload = {
     items: infinitePayItems,
     order_nsu: orderNsu,
@@ -254,18 +257,22 @@ async function handleCreateCheckout(request, env, corsHeaders) {
     webhook_url: `${workerOrigin}/api/webhook/infinitepay`,
     customer: {
       name: customerName,
-      ...(body.customer?.email ? { email: String(body.customer.email).trim() } : {}),
-      ...(body.customer?.phone ? { phone_number: String(body.customer.phone).trim() } : {})
+      ...(customerEmail ? { email: customerEmail } : {}),
+      ...(formattedPhone ? { phone_number: formattedPhone } : {})
     }
   };
 
   if (!apiKey) {
     infinitePayload.handle = handle;
   } else {
-    // Opções extras de segurança (exigem API Key): pagamento único e expiração de 30 minutos
+    // Opções extras de segurança (exigem API Key):
+    // - single_payment: impede pagamento duplicado no mesmo link
+    // - require_delivery_address: false -> dispensa formulário de endereço na InfinitePay (já coletado via GPS no app)
+    // - valid_until: expiração de 30 minutos
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
     infinitePayload.options = {
       single_payment: true,
+      require_delivery_address: false,
       valid_until: expiresAt
     };
   }
@@ -303,6 +310,7 @@ async function handleCreateCheckout(request, env, corsHeaders) {
       orderMode,
       deliveryType,
       customerName,
+      customerEmail,
       customerPhone: String(body.customer?.phone || '').trim(),
       deliveryAddress: body.delivery || null,
       items: verifiedItems.map(it => ({
@@ -724,6 +732,12 @@ function base64UrlEncodeBytes(bytes) {
 // ============================================================================
 // HELPERS GERAIS E CORS
 // ============================================================================
+function formatBrazilPhoneE164(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.startsWith('55') && digits.length >= 12 ? `+${digits}` : `+55${digits}`;
+}
+
 function toCents(value) {
   return Math.round(Number(value || 0) * 100);
 }
