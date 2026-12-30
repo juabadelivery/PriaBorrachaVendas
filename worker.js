@@ -1,21 +1,19 @@
 /**
  * ============================================================================
- * SERVIDOR SEGURO — CLOUDFLARE WORKER (FIREBASE + INFINITEPAY + ESTOQUE + CRON)
+ * SERVIDOR SEGURO — CLOUDFLARE WORKER (INFINITEPAY OU RECEBIN + ESTOQUE + CRON)
  * Projeto Firebase: pria-do-borracha
  * ============================================================================
  *
  * BLINDAGEM COMPLETA NO SERVIDOR:
  * 1. O App / navegador NUNCA define preços, status de pagamento ou cria pedidos
  *    direto no Firestore — envia apenas IDs dos produtos, quantidades e adicionais.
- * 2. Este Worker consulta os documentos reais direto no Firestore (via Service Account),
- *    recalcula preço, promoção, adicionais e frete em centavos e cria o documento
- *    completo do pedido no servidor.
- * 3. No webhook ou retorno do cliente, o Worker SEMPRE confirma na InfinitePay via
- *    POST /payment_check, usa trava de concorrência (updateTime) para evitar
- *    duplicidade e dá BAIXA AUTOMÁTICA NO ESTOQUE de cada produto comprado.
+ * 2. Este Worker lê config/loja (paymentMode: "infinitepay" ou "recebin", nunca
+ *    os dois juntos), recalcula preço, promoção, adicionais e frete em centavos
+ *    no servidor e cria o pedido blindado no Firestore.
+ * 3. Ao confirmar o pagamento (InfinitePay ou Recebin), usa trava de concorrência
+ *    (updateTime) para evitar duplicidade e dá BAIXA AUTOMÁTICA NO ESTOQUE.
  * 4. Um Cron Trigger automático (scheduled) roda a cada 5 minutos na nuvem para
- *    cancelar pedidos em "aguardando_pagamento" expirados, mesmo com o App e o
- *    Painel fechados.
+ *    conferir pagamentos pendentes na Recebin e cancelar pedidos expirados.
  *
  * VARIÁVEIS DE AMBIENTE (Settings > Variables and Secrets no Cloudflare):
  * - INFINITEPAY_API_KEY           (Secret) : Sua chave inchk_... da InfinitePay
@@ -23,12 +21,14 @@
  * - FIREBASE_PROJECT_ID           (Text)   : pria-do-borracha
  * - ALLOWED_ORIGIN                (Text)   : *
  * - FIREBASE_SERVICE_ACCOUNT_JSON (Secret) : JSON da conta de serviço do Firebase
- *                                            (OBRIGATÓRIO ao ativar Firestore Rules)
- * - SITE_URL                      (Text, opcional) : URL do site web
+ * - RECEBIN_API_BASE              (Text, opcional) : URL base da API Recebin
+ * - RECEBIN_CLIENT_ID             (Text, opcional) : Client-Id da Recebin
+ * - RECEBIN_BANK_CODE             (Text, opcional) : ISPB de 8 dígitos do banco
  * ============================================================================
  */
 
 const INFINITEPAY_API_BASE = 'https://api.checkout.infinitepay.io';
+const DEFAULT_RECEBIN_API_BASE = 'https://api.recebin.com';
 const DEFAULT_PAYMENT_TIMEOUT_MINUTES = 15;
 
 export default {
@@ -48,7 +48,8 @@ export default {
         return jsonResponse(
           {
             ok: true,
-            service: 'checkout-blindado-infinitepay',
+            service: 'checkout-blindado-pagamentos',
+            supportedProviders: ['infinitepay', 'recebin'],
             hasServiceAccount: Boolean(env.FIREBASE_SERVICE_ACCOUNT_JSON),
             cronEnabled: true
           },
@@ -57,7 +58,7 @@ export default {
         );
       }
 
-      // 2. Criar checkout seguro na InfinitePay (preços 100% lidos do Firestore)
+      // 2. Criar checkout seguro (InfinitePay OU Recebin conforme escolhido no painel)
       if (url.pathname === '/api/checkout' && request.method === 'POST') {
         return await handleCreateCheckout(request, env, corsHeaders);
       }
@@ -67,22 +68,32 @@ export default {
         return await handleInfinitePayWebhook(request, env);
       }
 
-      // 4. Verificação manual quando o cliente retorna pela redirect_url
+      // 4. Verificação de pagamento (InfinitePay ou Recebin)
       if (url.pathname === '/api/payment-check' && request.method === 'POST') {
         return await handlePaymentCheck(request, env, corsHeaders);
       }
 
-      // 5. Cancelamento seguro de pedido expirado (chamado pelo App quando o cronômetro zera)
+      // 5. Recebe o código de verificação de URL enviado pela Recebin (/verification-code?code=******)
+      if (url.pathname === '/verification-code' && (request.method === 'GET' || request.method === 'POST')) {
+        return await handleRecebinVerificationCode(request, env, corsHeaders);
+      }
+
+      // 6. Permite ao painel cadastro.html consultar o último código de verificação da Recebin
+      if (url.pathname === '/api/recebin-verification-code' && request.method === 'GET') {
+        return await handleGetRecebinVerificationCode(env, corsHeaders);
+      }
+
+      // 7. Cancelamento seguro de pedido expirado (chamado pelo App quando o cronômetro zera)
       if (url.pathname === '/api/cancel-expired' && request.method === 'POST') {
         return await handleCancelExpiredRequest(request, env, corsHeaders);
       }
 
-      // 6. Retorno automático da InfinitePay para o App Android (confirma no servidor e volta ao app)
+      // 8. Retorno automático (InfinitePay ou Recebin) para o App Android
       if (url.pathname === '/api/android-return' && request.method === 'GET') {
         return await handleAndroidReturn(request, env);
       }
 
-      // 7. Link clicável para o WhatsApp que abre direto o App do Entregador na rota do pedido
+      // 9. Link clicável para o WhatsApp que abre direto o App do Entregador na rota do pedido
       if (url.pathname.startsWith('/entrega/') && request.method === 'GET') {
         const orderId = decodeURIComponent(url.pathname.replace('/entrega/', '')).trim();
         return handleDriverDeepLinkRedirect(orderId);
@@ -147,11 +158,25 @@ async function handleCreateCheckout(request, env, corsHeaders) {
     return jsonResponse({ error: 'A loja está fechada no momento.' }, 403, corsHeaders);
   }
 
+  // Modo exclusivo escolhido no painel (apenas 1 método ativo por vez: "infinitepay" ou "recebin")
+  const activeProvider = storeConfig.paymentMode === 'recebin' ? 'recebin' : 'infinitepay';
+
   // Usa a InfiniteTag do ambiente Cloudflare ou a configurada no painel da loja (Firestore)
   const handle = (env.INFINITEPAY_HANDLE || storeConfig.infinitepayHandle || '').trim().replace(/^\$/, '');
-  if (!handle && !apiKey) {
+  const recebinClientId = (env.RECEBIN_CLIENT_ID || storeConfig.recebinClientId || '').trim();
+  const recebinBankCode = String(env.RECEBIN_BANK_CODE || storeConfig.recebinBankCode || '').replace(/\D/g, '').trim();
+  const recebinAccountIndex = Number.parseInt(storeConfig.recebinAccountIndex, 10);
+
+  if (activeProvider === 'infinitepay' && !handle && !apiKey) {
     return jsonResponse(
       { error: 'InfinitePay não configurada: informe sua InfiniteTag nas Configurações da Loja ou INFINITEPAY_API_KEY no Cloudflare.' },
+      500,
+      corsHeaders
+    );
+  }
+  if (activeProvider === 'recebin' && (!recebinClientId || !/^\d{8}$/.test(recebinBankCode))) {
+    return jsonResponse(
+      { error: 'Recebin não configurada: informe o Client ID e o banco (ISPB de 8 dígitos) nas Configurações da Loja.' },
       500,
       corsHeaders
     );
@@ -293,9 +318,12 @@ async function handleCreateCheckout(request, env, corsHeaders) {
 
   const totalCents = subtotalCents + deliveryCents;
 
-  // Regra da InfinitePay: valor mínimo de R$ 1,00 (100 centavos)
-  if (totalCents < 100) {
+  // Valor mínimo conforme o provedor ativo (InfinitePay: R$ 1,00 | Recebin: R$ 0,01)
+  if (activeProvider === 'infinitepay' && totalCents < 100) {
     return jsonResponse({ error: 'O valor mínimo para pagamento na InfinitePay é R$ 1,00.' }, 400, corsHeaders);
+  }
+  if (totalCents < 1) {
+    return jsonResponse({ error: 'Valor inválido para gerar cobrança.' }, 400, corsHeaders);
   }
 
   // Gera identificador único do pedido (order_nsu)
@@ -304,60 +332,93 @@ async function handleCreateCheckout(request, env, corsHeaders) {
 
   const workerOrigin = new URL(request.url).origin;
   const siteUrl = (env.SITE_URL || request.headers.get('Origin') || workerOrigin).replace(/\/$/, '');
-  const redirectUrl = clientPlatform === 'android'
-    ? `${workerOrigin}/api/android-return`
-    : `${siteUrl}/?pagamento=retorno`;
-
-  // Monta payload oficial do Checkout Integrado InfinitePay
   const formattedPhone = formatBrazilPhoneE164(body.customer?.phone);
   const customerEmail = String(body.customer?.email || '').trim();
   const paymentTimeoutMinutes = normalizeTimeoutMinutes(storeConfig.paymentTimeoutMinutes);
   const nowMs = Date.now();
   const paymentExpiresAtMs = nowMs + paymentTimeoutMinutes * 60 * 1000;
 
-  const infinitePayload = {
-    items: infinitePayItems,
-    order_nsu: orderNsu,
-    redirect_url: redirectUrl,
-    webhook_url: `${workerOrigin}/api/webhook/infinitepay`,
-    customer: {
-      name: customerName,
-      ...(customerEmail ? { email: customerEmail } : {}),
-      ...(formattedPhone ? { phone_number: formattedPhone } : {})
+  let checkoutUrl = '';
+  let recebinCode = '';
+  let recebinInvoiceId = '';
+
+  if (activeProvider === 'recebin') {
+    const recebinRedirectUrl = clientPlatform === 'android'
+      ? `${workerOrigin}/api/android-return?provider=recebin&order_nsu=${encodeURIComponent(orderNsu)}`
+      : `${siteUrl}/?pagamento=retorno&provider=recebin&order_nsu=${encodeURIComponent(orderNsu)}`;
+
+    const recebinApiBase = getRecebinApiBase(env, storeConfig);
+    const recebinRes = await createRecebinInvoice({
+      apiBase: recebinApiBase,
+      clientId: recebinClientId,
+      amountCents: totalCents,
+      bankCode: recebinBankCode,
+      interfaceRedirectUrl: recebinRedirectUrl,
+      accountIndex: Number.isInteger(recebinAccountIndex) && recebinAccountIndex > 0 ? recebinAccountIndex : null
+    });
+
+    if (!recebinRes.ok || !recebinRes.paymentLink || !recebinRes.code) {
+      return jsonResponse(
+        { error: recebinRes.error || 'A Recebin recusou a criação da cobrança Um Toque.' },
+        502,
+        corsHeaders
+      );
     }
-  };
 
-  if (!apiKey) {
-    infinitePayload.handle = handle;
+    checkoutUrl = recebinRes.paymentLink;
+    recebinCode = recebinRes.code;
+    recebinInvoiceId = recebinRes.id || '';
   } else {
-    // - single_payment: impede pagamento duplicado no mesmo link
-    // - require_delivery_address: false -> dispensa formulário de endereço na InfinitePay
-    // - valid_until: expira exatamente no tempo limite configurado em config/loja
-    const expiresAt = new Date(paymentExpiresAtMs).toISOString();
-    infinitePayload.options = {
-      single_payment: true,
-      require_delivery_address: false,
-      valid_until: expiresAt
+    const redirectUrl = clientPlatform === 'android'
+      ? `${workerOrigin}/api/android-return`
+      : `${siteUrl}/?pagamento=retorno`;
+
+    // Monta payload oficial do Checkout Integrado InfinitePay
+    const infinitePayload = {
+      items: infinitePayItems,
+      order_nsu: orderNsu,
+      redirect_url: redirectUrl,
+      webhook_url: `${workerOrigin}/api/webhook/infinitepay`,
+      customer: {
+        name: customerName,
+        ...(customerEmail ? { email: customerEmail } : {}),
+        ...(formattedPhone ? { phone_number: formattedPhone } : {})
+      }
     };
-  }
 
-  const headers = { 'Content-Type': 'application/json' };
-  if (apiKey) headers['X-Api-Key'] = apiKey;
+    if (!apiKey) {
+      infinitePayload.handle = handle;
+    } else {
+      // - single_payment: impede pagamento duplicado no mesmo link
+      // - require_delivery_address: false -> dispensa formulário de endereço na InfinitePay
+      // - valid_until: expira exatamente no tempo limite configurado em config/loja
+      const expiresAt = new Date(paymentExpiresAtMs).toISOString();
+      infinitePayload.options = {
+        single_payment: true,
+        require_delivery_address: false,
+        valid_until: expiresAt
+      };
+    }
 
-  const ipRes = await fetch(`${INFINITEPAY_API_BASE}/links`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(infinitePayload)
-  });
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiKey) headers['X-Api-Key'] = apiKey;
 
-  const ipData = await ipRes.json().catch(() => ({}));
-  if (!ipRes.ok || !ipData.url) {
-    console.error('Erro InfinitePay /links:', ipRes.status, ipData);
-    return jsonResponse(
-      { error: ipData.message || ipData.error || 'A InfinitePay recusou a criação do link de pagamento.' },
-      502,
-      corsHeaders
-    );
+    const ipRes = await fetch(`${INFINITEPAY_API_BASE}/links`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(infinitePayload)
+    });
+
+    const ipData = await ipRes.json().catch(() => ({}));
+    if (!ipRes.ok || !ipData.url) {
+      console.error('Erro InfinitePay /links:', ipRes.status, ipData);
+      return jsonResponse(
+        { error: ipData.message || ipData.error || 'A InfinitePay recusou a criação do link de pagamento.' },
+        502,
+        corsHeaders
+      );
+    }
+    checkoutUrl = ipData.url;
   }
 
   // Salva o pedido COMPLETO no Firestore (o App Cliente não sobrescreve mais este documento!)
@@ -369,7 +430,8 @@ async function handleCreateCheckout(request, env, corsHeaders) {
       userId,
       status: 'pending',
       orderStatus: 'aguardando_pagamento',
-      paymentMethod: 'InfinitePay',
+      paymentProvider: activeProvider,
+      paymentMethod: activeProvider === 'recebin' ? 'Recebin (Um Toque)' : 'InfinitePay',
       paymentStatus: 'pendente',
       orderMode,
       deliveryType,
@@ -392,7 +454,8 @@ async function handleCreateCheckout(request, env, corsHeaders) {
       subtotalCents,
       deliveryCents,
       totalCents,
-      checkoutUrl: ipData.url,
+      checkoutUrl,
+      ...(activeProvider === 'recebin' ? { recebinCode, recebinInvoiceId } : {}),
       paymentTimeoutMinutes,
       paymentExpiresAt: paymentExpiresAtMs,
       stockDeducted: false,
@@ -415,8 +478,10 @@ async function handleCreateCheckout(request, env, corsHeaders) {
   return jsonResponse(
     {
       ok: true,
+      provider: activeProvider,
       orderNsu,
-      checkoutUrl: ipData.url,
+      checkoutUrl,
+      ...(activeProvider === 'recebin' ? { recebinCode } : {}),
       subtotalCents,
       deliveryCents,
       totalCents,
@@ -453,6 +518,7 @@ async function handleInfinitePayWebhook(request, env) {
 
   if (check.paid === true) {
     await markOrderAsPaid(env, orderNsu, {
+      provider: 'infinitepay',
       slug,
       transactionNsu,
       captureMethod: check.capture_method || payload.capture_method || '',
@@ -465,7 +531,7 @@ async function handleInfinitePayWebhook(request, env) {
 }
 
 // ============================================================================
-// ROTA 3: VERIFICAÇÃO NA VOLTA DO CLIENTE (redirect_url)
+// ROTA 3: VERIFICAÇÃO DE PAGAMENTO (INFINITEPAY OU RECEBIN)
 // ============================================================================
 async function handlePaymentCheck(request, env, corsHeaders) {
   let body;
@@ -475,18 +541,84 @@ async function handlePaymentCheck(request, env, corsHeaders) {
     return jsonResponse({ error: 'JSON inválido.' }, 400, corsHeaders);
   }
 
-  const orderNsu = String(body.order_nsu || '').trim();
+  const orderNsu = String(body.order_nsu || body.orderNsu || '').trim();
   const slug = String(body.slug || '').trim();
   const transactionNsu = String(body.transaction_nsu || '').trim();
+  const providerHint = String(body.provider || '').trim().toLowerCase();
 
-  if (!orderNsu || !slug || !transactionNsu) {
-    return jsonResponse({ error: 'Parâmetros order_nsu, slug e transaction_nsu são obrigatórios.' }, 400, corsHeaders);
+  if (!orderNsu) {
+    return jsonResponse({ error: 'Parâmetro order_nsu é obrigatório.' }, 400, corsHeaders);
   }
 
+  // Se for Recebin (ou se não vieram slug/transaction_nsu da InfinitePay), consulta o pedido e verifica na Recebin
+  if (providerHint === 'recebin' || !slug || !transactionNsu) {
+    const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
+    const accessToken = await getGoogleAccessToken(env);
+    const orderDoc = await fetchFirestoreDoc(projectId, `pedidos/${orderNsu}`, accessToken);
+
+    if (!orderDoc) {
+      return jsonResponse({ error: 'Pedido não encontrado.' }, 404, corsHeaders);
+    }
+
+    if (orderDoc.paymentStatus === 'pago' || orderDoc.status === 'paid') {
+      return jsonResponse(
+        {
+          ok: true,
+          paid: true,
+          provider: orderDoc.paymentProvider || 'recebin',
+          orderNsu,
+          captureMethod: orderDoc.captureMethod || 'pix_um_toque',
+          paidAmountCents: Number(orderDoc.paidAmountCents || orderDoc.totalCents || 0)
+        },
+        200,
+        corsHeaders
+      );
+    }
+
+    const recebinCode = String(body.recebinCode || body.code || orderDoc.recebinCode || '').trim();
+    if (!recebinCode) {
+      return jsonResponse(
+        { error: 'Parâmetros de verificação insuficientes para este pedido.' },
+        400,
+        corsHeaders
+      );
+    }
+
+    const storeConfig = (await fetchFirestoreDoc(projectId, 'config/loja', accessToken)) || {};
+    const recebinApiBase = getRecebinApiBase(env, storeConfig);
+    const rbCheck = await verifyPaymentWithRecebin(recebinApiBase, recebinCode);
+
+    if (rbCheck.paid === true) {
+      await markOrderAsPaid(env, orderNsu, {
+        provider: 'recebin',
+        recebinCode,
+        captureMethod: 'pix_um_toque',
+        paidAmountCents: Number(rbCheck.amountCents || orderDoc.totalCents || 0),
+        receiptUrl: ''
+      });
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        paid: rbCheck.paid === true,
+        provider: 'recebin',
+        orderNsu,
+        status: rbCheck.status || 'created',
+        captureMethod: rbCheck.paid ? 'pix_um_toque' : null,
+        paidAmountCents: Number(rbCheck.amountCents || 0)
+      },
+      200,
+      corsHeaders
+    );
+  }
+
+  // Fluxo InfinitePay
   const check = await verifyPaymentWithInfinitePay(env, { orderNsu, slug, transactionNsu });
 
   if (check.paid === true) {
     await markOrderAsPaid(env, orderNsu, {
+      provider: 'infinitepay',
       slug,
       transactionNsu,
       captureMethod: check.capture_method || '',
@@ -499,9 +631,60 @@ async function handlePaymentCheck(request, env, corsHeaders) {
     {
       ok: true,
       paid: check.paid === true,
+      provider: 'infinitepay',
       orderNsu,
       captureMethod: check.capture_method || null,
       paidAmountCents: Number(check.paid_amount || 0)
+    },
+    200,
+    corsHeaders
+  );
+}
+
+// ============================================================================
+// VERIFICAÇÃO DE DOMÍNIO DA RECEBIN (/verification-code?code=******)
+// ============================================================================
+async function handleRecebinVerificationCode(request, env, corsHeaders) {
+  const url = new URL(request.url);
+  let code = String(url.searchParams.get('code') || '').trim();
+
+  if (!code && request.method === 'POST') {
+    try {
+      const body = await request.json();
+      code = String(body.code || '').trim();
+    } catch {
+      code = '';
+    }
+  }
+
+  if (code) {
+    const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
+    const accessToken = await getGoogleAccessToken(env);
+    await patchFirestoreDocConditional(
+      projectId,
+      'config/loja',
+      {
+        recebinVerificationCode: code,
+        recebinVerificationAt: Date.now()
+      },
+      accessToken,
+      null
+    );
+    console.log('[RECEBIN] Código de verificação de URL recebido:', code);
+  }
+
+  return jsonResponse({ ok: true, code }, 200, corsHeaders);
+}
+
+async function handleGetRecebinVerificationCode(env, corsHeaders) {
+  const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
+  const accessToken = await getGoogleAccessToken(env);
+  const storeConfig = (await fetchFirestoreDoc(projectId, 'config/loja', accessToken)) || {};
+  return jsonResponse(
+    {
+      ok: true,
+      code: storeConfig.recebinVerificationCode || '',
+      receivedAt: storeConfig.recebinVerificationAt || null
     },
     200,
     corsHeaders
@@ -537,11 +720,12 @@ async function cancelSingleExpiredOrder(env, orderNsu) {
   const accessToken = await getGoogleAccessToken(env);
   const storeConfig = (await fetchFirestoreDoc(projectId, 'config/loja', accessToken)) || {};
   const defaultTimeoutMin = normalizeTimeoutMinutes(storeConfig.paymentTimeoutMinutes);
+  const recebinApiBase = getRecebinApiBase(env, storeConfig);
 
   const meta = await fetchFirestoreDocWithMeta(projectId, `pedidos/${orderNsu}`, accessToken);
   if (!meta) return { cancelled: false, reason: 'not_found' };
 
-  return await tryCancelExpiredOrderDoc(projectId, orderNsu, meta.data, meta.updateTime, defaultTimeoutMin, accessToken);
+  return await tryCancelExpiredOrderDoc(env, projectId, orderNsu, meta.data, meta.updateTime, defaultTimeoutMin, recebinApiBase, accessToken);
 }
 
 async function cancelAllExpiredOrders(env) {
@@ -549,6 +733,7 @@ async function cancelAllExpiredOrders(env) {
   const accessToken = await getGoogleAccessToken(env);
   const storeConfig = (await fetchFirestoreDoc(projectId, 'config/loja', accessToken)) || {};
   const defaultTimeoutMin = normalizeTimeoutMinutes(storeConfig.paymentTimeoutMinutes);
+  const recebinApiBase = getRecebinApiBase(env, storeConfig);
 
   const pendingDocs = await queryPendingPaymentOrders(projectId, accessToken);
   let checked = 0;
@@ -557,11 +742,13 @@ async function cancelAllExpiredOrders(env) {
   for (const item of pendingDocs) {
     checked++;
     const res = await tryCancelExpiredOrderDoc(
+      env,
       projectId,
       item.id,
       item.data,
       item.updateTime,
       defaultTimeoutMin,
+      recebinApiBase,
       accessToken
     );
     if (res.cancelled) cancelledCount++;
@@ -573,10 +760,25 @@ async function cancelAllExpiredOrders(env) {
   return { checked, cancelledCount };
 }
 
-async function tryCancelExpiredOrderDoc(projectId, orderId, data, updateTime, defaultTimeoutMin, accessToken) {
+async function tryCancelExpiredOrderDoc(env, projectId, orderId, data, updateTime, defaultTimeoutMin, recebinApiBase, accessToken) {
   if (!data) return { cancelled: false, reason: 'empty' };
   if (data.orderStatus !== 'aguardando_pagamento' || data.paymentStatus === 'pago' || data.status === 'paid') {
     return { cancelled: false, reason: 'not_waiting_payment' };
+  }
+
+  // Antes de cancelar (ou mesmo antes de expirar no Cron), se for pedido Recebin, confere se já foi pago!
+  if (data.paymentProvider === 'recebin' && data.recebinCode) {
+    const rbCheck = await verifyPaymentWithRecebin(recebinApiBase, data.recebinCode);
+    if (rbCheck.paid === true) {
+      await markOrderAsPaid(env, orderId, {
+        provider: 'recebin',
+        recebinCode: data.recebinCode,
+        captureMethod: 'pix_um_toque',
+        paidAmountCents: Number(rbCheck.amountCents || data.totalCents || 0),
+        receiptUrl: ''
+      });
+      return { cancelled: false, approvedDuringCheck: true, orderNsu: orderId };
+    }
   }
 
   const timeoutMin = normalizeTimeoutMinutes(data.paymentTimeoutMinutes ?? defaultTimeoutMin);
@@ -607,21 +809,49 @@ async function tryCancelExpiredOrderDoc(projectId, orderId, data, updateTime, de
 }
 
 // ============================================================================
-// ROTA 5: RETORNO AUTOMÁTICO PARA O APP ANDROID (DEEP LINK + CONFIRMAÇÃO)
+// ROTA 5: RETORNO AUTOMÁTICO PARA O APP ANDROID (INFINITEPAY OU RECEBIN)
 // ============================================================================
 async function handleAndroidReturn(request, env) {
   const url = new URL(request.url);
+  const providerParam = String(url.searchParams.get('provider') || '').trim().toLowerCase();
   const orderNsu = String(url.searchParams.get('order_nsu') || '').trim();
   const slug = String(url.searchParams.get('slug') || '').trim();
   const transactionNsu = String(url.searchParams.get('transaction_nsu') || '').trim();
   const receiptUrl = String(url.searchParams.get('receipt_url') || '').trim();
 
   let paid = false;
-  if (orderNsu && slug && transactionNsu) {
+  let provider = providerParam === 'recebin' ? 'recebin' : 'infinitepay';
+
+  if (provider === 'recebin' || (orderNsu && (!slug || !transactionNsu))) {
+    provider = 'recebin';
+    if (orderNsu) {
+      const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
+      const accessToken = await getGoogleAccessToken(env);
+      const orderDoc = await fetchFirestoreDoc(projectId, `pedidos/${orderNsu}`, accessToken);
+      const storeConfig = (await fetchFirestoreDoc(projectId, 'config/loja', accessToken)) || {};
+      const recebinCode = String(orderDoc?.recebinCode || '').trim();
+      if (orderDoc?.paymentStatus === 'pago' || orderDoc?.status === 'paid') {
+        paid = true;
+      } else if (recebinCode) {
+        const rbCheck = await verifyPaymentWithRecebin(getRecebinApiBase(env, storeConfig), recebinCode);
+        if (rbCheck.paid === true) {
+          paid = true;
+          await markOrderAsPaid(env, orderNsu, {
+            provider: 'recebin',
+            recebinCode,
+            captureMethod: 'pix_um_toque',
+            paidAmountCents: Number(rbCheck.amountCents || orderDoc?.totalCents || 0),
+            receiptUrl: ''
+          });
+        }
+      }
+    }
+  } else if (orderNsu && slug && transactionNsu) {
     const check = await verifyPaymentWithInfinitePay(env, { orderNsu, slug, transactionNsu });
     if (check.paid === true) {
       paid = true;
       await markOrderAsPaid(env, orderNsu, {
+        provider: 'infinitepay',
         slug,
         transactionNsu,
         captureMethod: check.capture_method || '',
@@ -632,6 +862,7 @@ async function handleAndroidReturn(request, env) {
   }
 
   const deepLinkParams = new URLSearchParams({
+    provider,
     order_nsu: orderNsu,
     slug,
     transaction_nsu: transactionNsu,
@@ -640,9 +871,10 @@ async function handleAndroidReturn(request, env) {
   });
   const appDeepLink = `praiadoborracha://pagamento?${deepLinkParams.toString()}`;
 
+  const providerLabel = provider === 'recebin' ? 'Recebin (Um Toque)' : 'InfinitePay';
   const title = paid ? 'Pagamento Confirmado!' : 'Retornando ao aplicativo...';
   const desc = paid
-    ? 'Recebemos a confirmação da InfinitePay. Sua compra foi finalizada com sucesso!'
+    ? `Recebemos a confirmação da ${providerLabel}. Sua compra foi finalizada com sucesso!`
     : 'Estamos verificando o status do seu pagamento no aplicativo.';
 
   const html = `<!DOCTYPE html>
@@ -680,58 +912,79 @@ async function handleAndroidReturn(request, env) {
 }
 
 // ============================================================================
-// ROTA 6: LINK CLICÁVEL DO WHATSAPP -> ABRE O APP DO ENTREGADOR NA ROTA
+// CONSULTA OFICIAL INFINITEPAY / RECEBIN + BAIXA AUTOMÁTICA DE ESTOQUE
 // ============================================================================
-function handleDriverDeepLinkRedirect(orderId) {
-  const safeOrderId = String(orderId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
-  const encodedId = encodeURIComponent(safeOrderId);
-  const customSchemeUrl = `praiadoborrachaentregador://entrega?pedido=${encodedId}`;
-  const androidIntentUrl = `intent://entrega?pedido=${encodedId}#Intent;scheme=praiadoborrachaentregador;package=com.praiadoborracha.entregador;end`;
-
-  const html = `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Entrega ${safeOrderId} — Praia do Borracha</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F7F7F8; color: #2E2E2E; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
-    .card { background: #FFF; border-radius: 22px; padding: 28px 22px; max-width: 390px; width: 100%; text-align: center; box-shadow: 0 12px 32px rgba(0,0,0,0.08); }
-    .icon { width: 68px; height: 68px; border-radius: 20px; margin: 0 auto 14px; display: flex; align-items: center; justify-content: center; font-size: 34px; background: #FEF2F2; }
-    .code { display: inline-block; font-family: monospace; font-weight: 800; font-size: 13px; background: #F3F4F6; color: #2E2E2E; padding: 6px 12px; border-radius: 8px; margin-bottom: 12px; }
-    h1 { font-size: 20px; margin: 0 0 8px; }
-    p { font-size: 13px; color: #717171; line-height: 1.5; margin: 0 0 22px; }
-    a.btn { display: block; background: #EA1D2C; color: #FFF; text-decoration: none; font-weight: 800; padding: 15px 18px; border-radius: 14px; font-size: 15px; margin-bottom: 10px; }
-    a.btn-sec { display: block; background: #16A34A; color: #FFF; text-decoration: none; font-weight: 700; padding: 12px 18px; border-radius: 12px; font-size: 13px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="icon">🛵</div>
-    <div class="code">${safeOrderId || 'ENTREGA'}</div>
-    <h1>Abrindo App do Entregador</h1>
-    <p>Carregando a rota até o cliente e o rastreamento GPS ao vivo do Praia do Borracha.</p>
-    <a class="btn" href="${androidIntentUrl}">Abrir no App do Entregador</a>
-    <a class="btn-sec" href="${customSchemeUrl}">Abrir link alternativo</a>
-  </div>
-  <script>
-    window.location.href = ${JSON.stringify(androidIntentUrl)};
-    setTimeout(function() {
-      window.location.href = ${JSON.stringify(customSchemeUrl)};
-    }, 800);
-  </script>
-</body>
-</html>`;
-
-  return new Response(html, {
-    status: 200,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' }
-  });
+function getRecebinApiBase(env, storeConfig) {
+  const raw = String(env.RECEBIN_API_BASE || storeConfig?.recebinApiBase || DEFAULT_RECEBIN_API_BASE).trim();
+  return (raw || DEFAULT_RECEBIN_API_BASE).replace(/\/$/, '');
 }
 
-// ============================================================================
-// CONSULTA OFICIAL NA INFINITEPAY + BAIXA AUTOMÁTICA DE ESTOQUE (IDEMPOTENTE)
-// ============================================================================
+async function createRecebinInvoice({ apiBase, clientId, amountCents, bankCode, interfaceRedirectUrl, accountIndex }) {
+  const payload = {
+    amount: amountCents,
+    bankCode,
+    ...(interfaceRedirectUrl ? { interfaceRedirectUrl } : {}),
+    ...(accountIndex ? { accountIndex } : {})
+  };
+
+  try {
+    const res = await fetch(`${apiBase}/payment-invoice`, {
+      method: 'POST',
+      headers: {
+        'Client-Id': clientId,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json().catch(() => ({}));
+    const inv = data?.paymentInvoice || data || {};
+    if (!res.ok || !inv.paymentLink || !inv.code) {
+      console.error('Erro Recebin POST /payment-invoice:', res.status, data);
+      return {
+        ok: false,
+        error: data?.message || data?.error || `A Recebin retornou erro HTTP ${res.status} ao criar cobrança.`
+      };
+    }
+
+    return {
+      ok: true,
+      id: String(inv.id || ''),
+      code: String(inv.code || ''),
+      paymentLink: String(inv.paymentLink || ''),
+      status: String(inv.status || 'created')
+    };
+  } catch (err) {
+    console.error('Falha de rede na Recebin POST /payment-invoice:', err);
+    return {
+      ok: false,
+      error: 'Não foi possível conectar à API da Recebin. Confira a URL Base da API Recebin.'
+    };
+  }
+}
+
+async function verifyPaymentWithRecebin(apiBase, code) {
+  if (!code) return { paid: false, status: 'unknown', amountCents: 0 };
+  try {
+    const res = await fetch(`${apiBase}/payment-invoice?code=${encodeURIComponent(code)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    });
+    if (!res.ok) return { paid: false, status: 'error', amountCents: 0 };
+    const data = await res.json().catch(() => ({}));
+    const inv = data?.paymentInvoice || data || {};
+    const status = String(inv.status || '').toLowerCase();
+    return {
+      paid: status === 'paid',
+      status: status || 'created',
+      amountCents: Number(inv.amount || 0)
+    };
+  } catch (err) {
+    console.error('Falha ao consultar cobrança Recebin:', err);
+    return { paid: false, status: 'error', amountCents: 0 };
+  }
+}
+
 async function verifyPaymentWithInfinitePay(env, { orderNsu, slug, transactionNsu }) {
   const apiKey = (env.INFINITEPAY_API_KEY || '').trim();
   let handle = (env.INFINITEPAY_HANDLE || '').trim().replace(/^\$/, '');
@@ -802,11 +1055,12 @@ async function markOrderAsPaid(env, orderNsu, info) {
       ? { canceladoAutomaticamente: false, motivoCancelamento: '' }
       : {}),
     ...(shouldDeductStock ? { stockDeducted: true, stockDeductedAt: now } : {}),
-    slug: info.slug,
-    transactionNsu: info.transactionNsu,
-    captureMethod: info.captureMethod,
+    ...(info.slug ? { slug: info.slug } : {}),
+    ...(info.transactionNsu ? { transactionNsu: info.transactionNsu } : {}),
+    ...(info.recebinCode ? { recebinCode: info.recebinCode } : {}),
+    captureMethod: info.captureMethod || (info.provider === 'recebin' ? 'pix_um_toque' : ''),
     paidAmountCents: info.paidAmountCents,
-    receiptUrl: info.receiptUrl,
+    receiptUrl: info.receiptUrl || '',
     pagoEm: now,
     atualizadoEm: now
   };
