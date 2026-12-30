@@ -157,10 +157,11 @@ async function handleCreateCheckout(request, env, corsHeaders) {
   // Token administrativo (Service Account) para acessar o Firestore mesmo com regras travadas
   const accessToken = await getGoogleAccessToken(env);
 
-  // Busca configurações reais da loja no Firestore
+  // Busca configurações reais da loja no Firestore e valida horário de atendimento (UTC-3 Belém/PA)
   const storeConfig = (await fetchFirestoreDoc(projectId, 'config/loja', accessToken)) || {};
-  if (storeConfig.isOpen === false) {
-    return jsonResponse({ error: 'A loja está fechada no momento.' }, 403, corsHeaders);
+  const openStatus = evaluateStoreOpenStatus(storeConfig);
+  if (!openStatus.isOpen) {
+    return jsonResponse({ error: openStatus.closedErrorMessage }, 403, corsHeaders);
   }
 
   // Modo exclusivo escolhido no painel (apenas 1 método ativo por vez: "infinitepay" ou "recebin")
@@ -1590,6 +1591,86 @@ function base64UrlEncodeBytes(bytes) {
 // ============================================================================
 // HELPERS GERAIS E CORS
 // ============================================================================
+function parseTimeToMinutes(hhmm) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim());
+  if (!m) return null;
+  const h = Number.parseInt(m[1], 10);
+  const min = Number.parseInt(m[2], 10);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+/**
+ * Avalia se a loja está aberta usando o relógio oficial do servidor no fuso Belém/PA (UTC-3).
+ * Suporta modo automático com virada de madrugada (ex.: 18:00 às 02:00) e modos manuais.
+ */
+function evaluateStoreOpenStatus(storeConfig, nowMs = Date.now()) {
+  const mode = String(storeConfig?.scheduleMode || '').trim().toLowerCase();
+  const hours = storeConfig?.openingHours && typeof storeConfig.openingHours === 'object'
+    ? storeConfig.openingHours
+    : null;
+
+  if (mode === 'closed' || (!mode && storeConfig?.isOpen === false)) {
+    return { isOpen: false, closedErrorMessage: 'A loja está fechada no momento.' };
+  }
+  if (mode === 'open' || !mode || !hours || Object.keys(hours).length === 0) {
+    return { isOpen: true, closedErrorMessage: '' };
+  }
+
+  // Belém / Pará é UTC-3 o ano todo (sem horário de verão)
+  const belemNow = new Date(nowMs - 3 * 60 * 60 * 1000);
+  const today = belemNow.getUTCDay();
+  const nowMin = belemNow.getUTCHours() * 60 + belemNow.getUTCMinutes();
+  const dayNames = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+
+  // 1. Verifica se ainda está dentro de um turno da madrugada iniciado ontem
+  const prevDay = (today + 6) % 7;
+  const prevCfg = hours[String(prevDay)];
+  if (prevCfg && prevCfg.enabled === true) {
+    const pOpen = parseTimeToMinutes(prevCfg.open);
+    const pClose = parseTimeToMinutes(prevCfg.close);
+    if (pOpen !== null && pClose !== null && pClose < pOpen && nowMin < pClose) {
+      return { isOpen: true, closedErrorMessage: '' };
+    }
+  }
+
+  // 2. Verifica o horário de hoje
+  const todayCfg = hours[String(today)];
+  if (todayCfg && todayCfg.enabled === true) {
+    const tOpen = parseTimeToMinutes(todayCfg.open);
+    const tClose = parseTimeToMinutes(todayCfg.close);
+    if (tOpen !== null && tClose !== null) {
+      if (tOpen === tClose) return { isOpen: true, closedErrorMessage: '' };
+      if (tClose > tOpen && nowMin >= tOpen && nowMin < tClose) {
+        return { isOpen: true, closedErrorMessage: '' };
+      }
+      if (tClose < tOpen && nowMin >= tOpen) {
+        return { isOpen: true, closedErrorMessage: '' };
+      }
+    }
+  }
+
+  // 3. Fechada agora: informa quando reabre
+  for (let offset = 0; offset < 7; offset++) {
+    const d = (today + offset) % 7;
+    const cfg = hours[String(d)];
+    if (!cfg || cfg.enabled !== true) continue;
+    const openMin = parseTimeToMinutes(cfg.open);
+    if (openMin === null) continue;
+    if (offset === 0 && openMin > nowMin) {
+      return { isOpen: false, closedErrorMessage: `A loja está fechada agora. Abre hoje às ${cfg.open}.` };
+    }
+    if (offset === 1) {
+      return { isOpen: false, closedErrorMessage: `A loja está fechada agora. Abre amanhã às ${cfg.open}.` };
+    }
+    if (offset >= 2) {
+      return { isOpen: false, closedErrorMessage: `A loja está fechada agora. Abre ${dayNames[d]} às ${cfg.open}.` };
+    }
+  }
+
+  return { isOpen: false, closedErrorMessage: 'A loja está fechada no momento.' };
+}
+
 function normalizeTimeoutMinutes(value) {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isInteger(parsed)) return DEFAULT_PAYMENT_TIMEOUT_MINUTES;
