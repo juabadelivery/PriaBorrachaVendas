@@ -210,9 +210,13 @@ async function handleCreateCheckout(request, env, corsHeaders) {
       return jsonResponse({ error: `Produto "${product.nome}" está com preço inválido no cadastro.` }, 400, corsHeaders);
     }
 
-    // Valida adicionais escolhidos contra a lista REAL cadastrada no produto
+    // Valida adicionais escolhidos contra a lista REAL cadastrada no produto (sem duplicados)
     const catalogAddons = Array.isArray(product.adicionais) ? product.adicionais : [];
-    const requestedAddonNames = Array.isArray(item.addons) ? item.addons.map(a => String(a).trim()) : [];
+    const requestedAddonNames = Array.isArray(item.addons)
+      ? [...new Set(item.addons.map(a => String(a).trim()).filter(Boolean))]
+      : [];
+    const singleSelect = product.adicionaisSelecaoUnica !== false;
+    const isAddonRequired = catalogAddons.length > 0 && product.adicionaisObrigatorio === true;
     const verifiedAddons = [];
     let addonsCents = 0;
 
@@ -223,6 +227,22 @@ async function handleCreateCheckout(request, env, corsHeaders) {
         addonsCents += addonCents;
         verifiedAddons.push({ nome: found.nome, precoCents: addonCents });
       }
+    }
+
+    // Aplica no servidor a mesma regra do painel e do app (escolha única por padrão e obrigatoriedade)
+    if (isAddonRequired && verifiedAddons.length === 0) {
+      return jsonResponse(
+        { error: `Escolha uma opção obrigatória para "${product.nome}".` },
+        400,
+        corsHeaders
+      );
+    }
+    if (singleSelect && verifiedAddons.length > 1) {
+      return jsonResponse(
+        { error: `O produto "${product.nome}" permite escolher apenas 1 adicional/opção.` },
+        400,
+        corsHeaders
+      );
     }
 
     const finalUnitCents = toCents(realUnitPrice) + addonsCents;
