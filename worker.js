@@ -88,12 +88,17 @@ export default {
         return await handleCancelExpiredRequest(request, env, corsHeaders);
       }
 
-      // 8. Retorno automático (InfinitePay ou Recebin) para o App Android
+      // 8. Disparar notificação Push (FCM) para o cliente com base no status real salvo no Firestore
+      if (url.pathname === '/api/notify-order' && request.method === 'POST') {
+        return await handleNotifyOrderRequest(request, env, corsHeaders);
+      }
+
+      // 9. Retorno automático (InfinitePay ou Recebin) para o App Android
       if (url.pathname === '/api/android-return' && request.method === 'GET') {
         return await handleAndroidReturn(request, env);
       }
 
-      // 9. Link clicável para o WhatsApp que abre direto o App do Entregador na rota do pedido
+      // 10. Link clicável para o WhatsApp que abre direto o App do Entregador na rota do pedido
       if (url.pathname.startsWith('/entrega/') && request.method === 'GET') {
         const orderId = decodeURIComponent(url.pathname.replace('/entrega/', '')).trim();
         return handleDriverDeepLinkRedirect(orderId);
@@ -937,189 +942,189 @@ function handleDriverDeepLinkRedirect(orderId) {
 <body>
   <div class="card">
     <div class="icon">🛵</div>
-    <h1>Entrega ${safeId}</h1>
-    <p>Abrindo o App do Entregador com a rota e o GPS ao vivo...</p>
-    <a class="btn" href="${deepLink}">Abrir no App do Entregador</a>
-  </div>
-  <script>
-    window.location.href = ${JSON.stringify(deepLink)};
-  </script>
-</body>
-</html>`;
-
-  return new Response(html, {
-    status: 200,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' }
-  });
-}
-
-// ============================================================================
-// CONSULTA OFICIAL INFINITEPAY / RECEBIN + BAIXA AUTOMÁTICA DE ESTOQUE
-// ============================================================================
-function getRecebinApiBase(env, storeConfig) {
-  const raw = String(env.RECEBIN_API_BASE || storeConfig?.recebinApiBase || DEFAULT_RECEBIN_API_BASE).trim();
-  return (raw || DEFAULT_RECEBIN_API_BASE).replace(/\/$/, '');
-}
-
-async function createRecebinInvoice({ apiBase, clientId, amountCents, bankCode, interfaceRedirectUrl, accountIndex }) {
-  const payload = {
-    amount: amountCents,
-    bankCode,
-    ...(interfaceRedirectUrl ? { interfaceRedirectUrl } : {}),
-    ...(accountIndex ? { accountIndex } : {})
-  };
-
-  try {
-    const res = await fetch(`${apiBase}/payment-invoice`, {
-      method: 'POST',
-      headers: {
-        'Client-Id': clientId,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
-    });
-
-    const data = await res.json().catch(() => ({}));
-    const inv = data?.paymentInvoice || data || {};
-    if (!res.ok || !inv.paymentLink || !inv.code) {
-      console.error('Erro Recebin POST /payment-invoice:', res.status, data);
-      return {
-        ok: false,
-        error: data?.message || data?.error || `A Recebin retornou erro HTTP ${res.status} ao criar cobrança.`
-      };
-    }
-
-    return {
-      ok: true,
-      id: String(inv.id || ''),
-      code: String(inv.code || ''),
-      paymentLink: String(inv.paymentLink || ''),
-      status: String(inv.status || 'created')
-    };
-  } catch (err) {
-    console.error('Falha de rede na Recebin POST /payment-invoice:', err);
-    return {
-      ok: false,
-      error: 'Não foi possível conectar à API da Recebin. Confira a URL Base da API Recebin.'
-    };
-  }
-}
-
-async function verifyPaymentWithRecebin(apiBase, code) {
-  if (!code) return { paid: false, status: 'unknown', amountCents: 0 };
-  try {
-    const res = await fetch(`${apiBase}/payment-invoice?code=${encodeURIComponent(code)}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' }
-    });
-    if (!res.ok) return { paid: false, status: 'error', amountCents: 0 };
-    const data = await res.json().catch(() => ({}));
-    const inv = data?.paymentInvoice || data || {};
-    const status = String(inv.status || '').toLowerCase();
-    return {
-      paid: status === 'paid',
-      status: status || 'created',
-      amountCents: Number(inv.amount || 0)
-    };
-  } catch (err) {
-    console.error('Falha ao consultar cobrança Recebin:', err);
-    return { paid: false, status: 'error', amountCents: 0 };
-  }
-}
-
-async function verifyPaymentWithInfinitePay(env, { orderNsu, slug, transactionNsu }) {
-  const apiKey = (env.INFINITEPAY_API_KEY || '').trim();
-  let handle = (env.INFINITEPAY_HANDLE || '').trim().replace(/^\$/, '');
-
-  if (!handle) {
-    const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
-    const accessToken = await getGoogleAccessToken(env);
-    const storeConfig = (await fetchFirestoreDoc(projectId, 'config/loja', accessToken)) || {};
-    handle = (storeConfig.infinitepayHandle || '').trim().replace(/^\$/, '');
-  }
-
-  const headers = { 'Content-Type': 'application/json' };
-  if (apiKey) headers['X-Api-Key'] = apiKey;
-
-  const payload = {
-    order_nsu: orderNsu,
-    transaction_nsu: transactionNsu,
-    slug
-  };
-  if (!apiKey && handle) payload.handle = handle;
-
-  const res = await fetch(`${INFINITEPAY_API_BASE}/payment_check`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload)
-  });
-
-  if (!res.ok) return { paid: false };
-  return await res.json().catch(() => ({ paid: false }));
-}
-
-async function markOrderAsPaid(env, orderNsu, info) {
-  const accessToken = await getGoogleAccessToken(env);
-  const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
-
-  const meta = await fetchFirestoreDocWithMeta(projectId, `pedidos/${orderNsu}`, accessToken);
-  const existing = meta?.data || null;
-  const updateTime = meta?.updateTime || null;
-
-  // Já foi pago e já teve o estoque baixado anteriormente -> nada a fazer
-  if (existing && existing.status === 'paid' && existing.paymentStatus === 'pago' && existing.stockDeducted === true) {
-    return;
-  }
-
-  // Confere se o valor pago bate com o total calculado pelo servidor
-  if (existing && info.paidAmountCents > 0 && existing.totalCents && info.paidAmountCents < existing.totalCents) {
-    console.warn(`Valor divergente no pedido ${orderNsu}: esperado ${existing.totalCents}, pago ${info.paidAmountCents}`);
-    return;
-  }
-
-  // Só promove o pedido para a fila "novo" do bar após o dinheiro cair na conta
-  // (também recupera automaticamente caso o cliente tenha pago no último segundo antes do cancelamento automático)
-  const shouldPromoteToNew =
-    !existing ||
-    !existing.orderStatus ||
-    existing.orderStatus === 'aguardando_pagamento' ||
-    (existing.orderStatus === 'cancelado' && existing.canceladoAutomaticamente === true);
-  const nextOrderStatus = shouldPromoteToNew ? 'novo' : existing.orderStatus;
-
-  const shouldDeductStock = Boolean(existing && existing.stockDeducted !== true);
-  const now = Date.now();
-
-  const patchPayload = {
-    status: 'paid',
-    paymentStatus: 'pago',
-    orderStatus: nextOrderStatus,
-    ...(existing?.canceladoAutomaticamente === true
-      ? { canceladoAutomaticamente: false, motivoCancelamento: '' }
-      : {}),
-    ...(shouldDeductStock ? { stockDeducted: true, stockDeductedAt: now } : {}),
-    ...(info.slug ? { slug: info.slug } : {}),
-    ...(info.transactionNsu ? { transactionNsu: info.transactionNsu } : {}),
-    ...(info.recebinCode ? { recebinCode: info.recebinCode } : {}),
-    captureMethod: info.captureMethod || (info.provider === 'recebin' ? 'pix_um_toque' : ''),
-    paidAmountCents: info.paidAmountCents,
-    receiptUrl: info.receiptUrl || '',
-    pagoEm: now,
-    atualizadoEm: now
-  };
-
-  // Usa pré-condição de updateTime para impedir que Webhook + Redirect simultâneos
-  // deem baixa dupla no estoque ao mesmo tempo!
-  const updated = await patchFirestoreDocConditional(
-    projectId,
-    `pedidos/${orderNsu}`,
-    patchPayload,
-    accessToken,
-    updateTime
-  );
-
-  // Somente a requisição vencedora (updated === true) executa a baixa de estoque
+  // Somente a requisição vencedora (updated === true) executa a baixa de estoque e dispara o Push
   if (updated && shouldDeductStock) {
     await deductStockForOrder(projectId, existing, accessToken);
+  }
+  if (updated && nextOrderStatus === 'novo') {
+    await sendOrderStatusPushNotification(env, orderNsu, {
+      accessToken,
+      orderData: {
+        ...(existing || {}),
+        orderNsu,
+        orderStatus: nextOrderStatus
+      }
+    });
+  }
+}
+
+// ============================================================================
+// NOTIFICAÇÕES PUSH GRATUITAS PARA O CLIENTE (FCM HTTP v1 — ZERO LOOP / ZERO LEITURA EXTRA)
+// ============================================================================
+async function handleNotifyOrderRequest(request, env, corsHeaders) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: 'JSON inválido.' }, 400, corsHeaders);
+  }
+
+  const orderId = String(body.orderId || body.orderNsu || '').trim();
+  if (!orderId || !/^[a-zA-Z0-9_-]{3,128}$/.test(orderId)) {
+    return jsonResponse({ error: 'Código do pedido inválido.' }, 400, corsHeaders);
+  }
+
+  const result = await sendOrderStatusPushNotification(env, orderId);
+  return jsonResponse({ ok: true, ...result }, 200, corsHeaders);
+}
+
+function buildOrderNotificationContent(orderId, orderData) {
+  const status = String(orderData?.orderStatus || '').trim();
+  const isDelivery = orderData?.orderMode !== 'pickup';
+  const code = String(orderData?.orderNsu || orderId).trim();
+  const driver = String(orderData?.driverName || '').trim();
+  const reason = String(orderData?.motivoCancelamento || '').trim();
+
+  switch (status) {
+    case 'novo':
+      return {
+        title: 'Pedido confirmado! ✅',
+        body: `Seu pedido ${code} foi confirmado e já chegou no painel da loja.`
+      };
+    case 'aceito':
+      return {
+        title: 'Pedido em separação! 🍺',
+        body: `A loja aceitou o pedido ${code} e já está separando seus itens.`
+      };
+    case 'aguardando_entregador':
+      return {
+        title: 'Pedido pronto! 📦',
+        body: `Tudo separado e bem gelado! Só aguardando o entregador sair com o pedido ${code}.`
+      };
+    case 'pronto':
+      return isDelivery
+        ? {
+            title: 'Saiu para entrega! 🛵',
+            body: `${driver ? `${driver} saiu` : 'O entregador saiu'} com o pedido ${code}. Toque para acompanhar no mapa ao vivo!`
+          }
+        : {
+            title: 'Pronto para retirada! 🏪',
+            body: `Seu pedido ${code} já está pronto e te esperando no balcão da loja.`
+          };
+    case 'entregue':
+      return isDelivery
+        ? {
+            title: 'Pedido entregue! 🎉',
+            body: `Seu pedido ${code} foi entregue. Obrigado por pedir na Praia do Borracha!`
+          }
+        : {
+            title: 'Pedido retirado! 🎉',
+            body: `Obrigado por pedir na Praia do Borracha! Bom proveito!`
+          };
+    case 'cancelado':
+      return {
+        title: 'Pedido cancelado ❌',
+        body: reason
+          ? `Seu pedido ${code} foi cancelado. Motivo: ${reason}`
+          : `Seu pedido ${code} foi cancelado pela loja. Toque para ver detalhes.`
+      };
+    default:
+      return null;
+  }
+}
+
+async function sendOrderStatusPushNotification(env, orderId, opts = {}) {
+  try {
+    const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
+    const accessToken = opts.accessToken || (await getGoogleAccessToken(env));
+    if (!accessToken) {
+      return { sent: false, reason: 'no_service_account' };
+    }
+
+    // Sempre lê o status real do pedido no Firestore (impede envio de texto falso de fora)
+    const orderData = opts.orderData || (await fetchFirestoreDoc(projectId, `pedidos/${orderId}`, accessToken));
+    if (!orderData) {
+      return { sent: false, reason: 'order_not_found' };
+    }
+
+    const status = String(orderData.orderStatus || '').trim();
+    if (!status || status === 'aguardando_pagamento') {
+      return { sent: false, reason: 'status_not_notifiable' };
+    }
+
+    if (orderData.lastNotifiedStatus === status) {
+      return { sent: false, reason: 'already_notified' };
+    }
+
+    const userId = String(orderData.userId || '').trim();
+    if (!userId) {
+      return { sent: false, reason: 'no_user_id' };
+    }
+
+    const content = buildOrderNotificationContent(orderId, orderData);
+    if (!content) {
+      return { sent: false, reason: 'unsupported_status' };
+    }
+
+    // 1 única leitura no perfil do cliente para pegar o fcmToken
+    const userDoc = await fetchFirestoreDoc(projectId, `usuarios/${userId}`, accessToken);
+    const fcmToken = String(userDoc?.fcmToken || '').trim();
+    if (!fcmToken) {
+      return { sent: false, reason: 'no_fcm_token' };
+    }
+
+    const fcmRes = await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        message: {
+          token: fcmToken,
+          notification: {
+            title: content.title,
+            body: content.body
+          },
+          data: {
+            orderId: String(orderId),
+            orderNsu: String(orderData.orderNsu || orderId),
+            orderStatus: status
+          },
+          android: {
+            priority: 'HIGH',
+            notification: {
+              channel_id: 'pb_order_updates',
+              sound: 'default',
+              color: '#EA1D2C'
+            }
+          }
+        }
+      })
+    });
+
+    if (!fcmRes.ok) {
+      const errTxt = await fcmRes.text().catch(() => '');
+      console.warn(`[FCM] Falha ao enviar push para ${orderId} (${fcmRes.status}):`, errTxt);
+      // Se o token foi desinstalado/invalidado, limpa do perfil para não tentar de novo
+      if (errTxt.includes('UNREGISTERED') || errTxt.includes('INVALID_ARGUMENT')) {
+        await patchFirestoreDocConditional(projectId, `usuarios/${userId}`, { fcmToken: '' }, accessToken, null);
+      }
+      return { sent: false, reason: 'fcm_error', status: fcmRes.status };
+    }
+
+    await patchFirestoreDocConditional(
+      projectId,
+      `pedidos/${orderId}`,
+      { lastNotifiedStatus: status, lastNotifiedAt: Date.now() },
+      accessToken,
+      null
+    );
+
+    return { sent: true, orderId, status };
+  } catch (err) {
+    console.warn('[FCM] Erro inesperado ao enviar push:', err?.message || err);
+    return { sent: false, reason: 'exception' };
   }
 }
 
@@ -1344,7 +1349,7 @@ async function getGoogleAccessToken(env) {
   const claim = base64UrlEncode(
     JSON.stringify({
       iss: sa.client_email,
-      scope: 'https://www.googleapis.com/auth/datastore',
+      scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging',
       aud: 'https://oauth2.googleapis.com/token',
       iat: now,
       exp: now + 3600
