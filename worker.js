@@ -912,6 +912,48 @@ async function handleAndroidReturn(request, env) {
 }
 
 // ============================================================================
+// ROTA 6: LINK CLICÁVEL PARA ABRIR O APP DO ENTREGADOR NA ROTA DO PEDIDO
+// ============================================================================
+function handleDriverDeepLinkRedirect(orderId) {
+  const cleanId = String(orderId || '').trim();
+  const deepLink = `praiadoborrachaentregador://entrega?pedido=${encodeURIComponent(cleanId)}`;
+  const safeId = cleanId.replace(/[<>&"']/g, '');
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Entrega ${safeId} — Praia do Borracha</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F5F6F8; color: #2E2E2E; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }
+    .card { background: #FFF; border-radius: 20px; padding: 28px 24px; max-width: 380px; width: 100%; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.08); }
+    .icon { width: 64px; height: 64px; border-radius: 18px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; font-size: 32px; background: #FEF2F2; color: #EA1D2C; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { font-size: 14px; color: #717171; line-height: 1.5; margin: 0 0 22px; }
+    a.btn { display: block; background: #16A34A; color: #FFF; text-decoration: none; font-weight: 700; padding: 14px 20px; border-radius: 12px; font-size: 15px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">🛵</div>
+    <h1>Entrega ${safeId}</h1>
+    <p>Abrindo o App do Entregador com a rota e o GPS ao vivo...</p>
+    <a class="btn" href="${deepLink}">Abrir no App do Entregador</a>
+  </div>
+  <script>
+    window.location.href = ${JSON.stringify(deepLink)};
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  });
+}
+
+// ============================================================================
 // CONSULTA OFICIAL INFINITEPAY / RECEBIN + BAIXA AUTOMÁTICA DE ESTOQUE
 // ============================================================================
 function getRecebinApiBase(env, storeConfig) {
