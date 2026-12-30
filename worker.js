@@ -942,6 +942,186 @@ function handleDriverDeepLinkRedirect(orderId) {
 <body>
   <div class="card">
     <div class="icon">🛵</div>
+    <h1>Abrindo Rota da Entrega</h1>
+    <p>Pedido <strong>${safeId}</strong> — toque no botão abaixo caso o App do Entregador não abra automaticamente.</p>
+    <a class="btn" href="${deepLink}">Abrir no App do Entregador</a>
+  </div>
+  <script>
+    window.location.href = ${JSON.stringify(deepLink)};
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  });
+}
+
+// ============================================================================
+// VERIFICAÇÃO E CONFIRMAÇÃO DE PAGAMENTOS (INFINITEPAY E RECEBIN)
+// ============================================================================
+async function verifyPaymentWithInfinitePay(env, { orderNsu, slug, transactionNsu }) {
+  const apiKey = (env.INFINITEPAY_API_KEY || '').trim();
+  let handle = (env.INFINITEPAY_HANDLE || '').trim().replace(/^\$/, '');
+
+  if (!apiKey && !handle) {
+    try {
+      const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
+      const token = await getGoogleAccessToken(env);
+      const cfg = await fetchFirestoreDoc(projectId, 'config/loja', token);
+      handle = String(cfg?.infinitepayHandle || '').trim().replace(/^\$/, '');
+    } catch {
+      handle = '';
+    }
+  }
+
+  const payload = {
+    order_nsu: orderNsu,
+    slug,
+    transaction_nsu: transactionNsu
+  };
+  if (!apiKey && handle) payload.handle = handle;
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey) headers['X-Api-Key'] = apiKey;
+
+  const res = await fetch(`${INFINITEPAY_API_BASE}/payment_check`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload)
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.warn('Erro InfinitePay /payment_check:', res.status, data);
+    return { paid: false };
+  }
+  return {
+    paid: data.paid === true,
+    capture_method: data.capture_method || '',
+    paid_amount: Number(data.paid_amount || 0)
+  };
+}
+
+function getRecebinApiBase(env, storeConfig) {
+  return String(env.RECEBIN_API_BASE || storeConfig?.recebinApiBase || DEFAULT_RECEBIN_API_BASE)
+    .trim()
+    .replace(/\/$/, '');
+}
+
+async function createRecebinInvoice({ apiBase, clientId, amountCents, bankCode, interfaceRedirectUrl, accountIndex }) {
+  const payload = {
+    amount: amountCents,
+    bankCode,
+    interfaceRedirectUrl
+  };
+  if (Number.isInteger(accountIndex) && accountIndex > 0) {
+    payload.accountIndex = accountIndex;
+  }
+
+  const res = await fetch(`${apiBase}/payment-invoice`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Client-Id': clientId
+    },
+    body: JSON.stringify(payload)
+  });
+
+  const data = await res.json().catch(() => ({}));
+  const code = String(data.code || data.invoice?.code || '').trim();
+  const paymentLink = String(
+    data.paymentLink || data.url || (code ? `https://umtoque.recebin.com/v2/${code}` : '')
+  ).trim();
+
+  if (!res.ok || !code || !paymentLink) {
+    console.error('Erro Recebin /payment-invoice:', res.status, data);
+    return {
+      ok: false,
+      error: data.message || data.error || 'Erro ao criar cobrança na Recebin.'
+    };
+  }
+
+  return {
+    ok: true,
+    id: String(data.id || ''),
+    code,
+    paymentLink
+  };
+}
+
+async function verifyPaymentWithRecebin(apiBase, recebinCode) {
+  try {
+    const res = await fetch(`${apiBase}/payment-invoice?code=${encodeURIComponent(recebinCode)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { paid: false, status: 'error', amountCents: 0 };
+    }
+    const status = String(data.status || '').trim().toLowerCase();
+    const paid = status === 'paid' || status === 'completed' || status === 'approved' || data.paid === true;
+    return {
+      paid,
+      status: status || 'created',
+      amountCents: Number(data.amount || 0)
+    };
+  } catch (err) {
+    console.warn('Erro ao consultar Recebin:', err?.message || err);
+    return { paid: false, status: 'error', amountCents: 0 };
+  }
+}
+
+async function markOrderAsPaid(env, orderNsu, details = {}) {
+  const projectId = env.FIREBASE_PROJECT_ID || 'pria-do-borracha';
+  const accessToken = await getGoogleAccessToken(env);
+  if (!accessToken) {
+    console.error('FIREBASE_SERVICE_ACCOUNT_JSON ausente para aprovar o pedido', orderNsu);
+    return;
+  }
+
+  const meta = await fetchFirestoreDocWithMeta(projectId, `pedidos/${orderNsu}`, accessToken);
+  const existing = meta?.data || null;
+  if (existing && (existing.paymentStatus === 'pago' || existing.status === 'paid')) {
+    return;
+  }
+
+  const now = Date.now();
+  const isRecebin = details.provider === 'recebin';
+  const nextOrderStatus = (!existing?.orderStatus || existing.orderStatus === 'aguardando_pagamento')
+    ? 'novo'
+    : existing.orderStatus;
+  const shouldDeductStock = Boolean(existing && existing.stockDeducted !== true);
+
+  const patchObj = {
+    status: 'paid',
+    paymentStatus: 'pago',
+    paymentProvider: isRecebin ? 'recebin' : 'infinitepay',
+    orderStatus: nextOrderStatus,
+    captureMethod: details.captureMethod || (isRecebin ? 'pix_um_toque' : ''),
+    paidAmountCents: Number(details.paidAmountCents || existing?.totalCents || 0),
+    paidAt: now,
+    atualizadoEm: now
+  };
+  if (details.slug) patchObj.invoiceSlug = details.slug;
+  if (details.transactionNsu) patchObj.transactionNsu = details.transactionNsu;
+  if (details.recebinCode) patchObj.recebinCode = details.recebinCode;
+  if (details.receiptUrl) patchObj.receiptUrl = details.receiptUrl;
+  if (shouldDeductStock) {
+    patchObj.stockDeducted = true;
+    patchObj.stockDeductedAt = now;
+  }
+
+  const updated = await patchFirestoreDocConditional(
+    projectId,
+    `pedidos/${orderNsu}`,
+    patchObj,
+    accessToken,
+    meta?.updateTime || null
+  );
+
   // Somente a requisição vencedora (updated === true) executa a baixa de estoque e dispara o Push
   if (updated && shouldDeductStock) {
     await deductStockForOrder(projectId, existing, accessToken);
